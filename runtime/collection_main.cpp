@@ -14,6 +14,8 @@
 #include "doja_runtime.hpp"
 #include "net_config.hpp"
 #include "nettai_guard.hpp"
+#include "platform_rom_picker.hpp"
+#include "rom_importer.hpp"
 
 #if __has_include(<SDL2/SDL.h>)
 #include <SDL2/SDL.h>
@@ -26,6 +28,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
+#include <functional>
 #include <iostream>
 #include <string>
 #include <vector>
@@ -49,6 +52,8 @@ namespace {
 
 struct RomVariant {
     bool compiled = false;
+    bool jar_ready = false;
+    bool sp_ready = false;
     bool assets_ready = false;
     const char* jar_rel = "";
     const char* sp_rel = "";
@@ -89,6 +94,12 @@ const RomVariant& variant_for_lang(const CollectionTitle& t, LauncherLang lang) 
     return (lang == LauncherLang::En) ? t.en : t.jp;
 }
 
+rom_import::RomSlot slot_for_selection(const CollectionTitle& t, LauncherLang lang) {
+    bool is_lon = (std::string(t.id) == "lon");
+    bool is_en = (lang == LauncherLang::En);
+    return rom_import::make_slot(is_lon, is_en);
+}
+
 std::string title_for_lang(const CollectionTitle& t, LauncherLang lang) {
     if (lang == LauncherLang::Zh) return std::string(t.jp_zh_title) + " (ZH)";
     if (lang == LauncherLang::Jp) return std::string(t.jp_zh_title) + " (JP)";
@@ -96,22 +107,33 @@ std::string title_for_lang(const CollectionTitle& t, LauncherLang lang) {
 }
 
 const char* status_for_lang(const CollectionTitle& t, LauncherLang lang) {
+    const RomVariant& v = variant_for_lang(t, lang);
+    const bool is_en = (lang == LauncherLang::En);
+    if (!v.compiled) {
+        return is_en ? "EN BUILD NOT INCLUDED" : "JP BUILD NOT INCLUDED";
+    }
+    if (!v.assets_ready) {
+        if (v.jar_ready && !v.sp_ready) {
+            return is_en ? "MISSING EN .SP - TAP TO IMPORT" : "MISSING JP .SP - TAP TO IMPORT";
+        }
+        if (!v.jar_ready && v.sp_ready) {
+            return is_en ? "MISSING EN .JAR - TAP TO IMPORT" : "MISSING JP .JAR - TAP TO IMPORT";
+        }
+        return is_en ? "MISSING EN ROM - TAP TO IMPORT" : "MISSING JP ROM - TAP TO IMPORT";
+    }
     if (lang == LauncherLang::Zh) {
-        if (!t.jp.compiled || !t.jp.assets_ready) return "MISSING JP ROM IN ASSETS";
         if (!t.zh_pack_ready) return "MISSING ZH PATCH IN ASSETS";
         return "READY - JP ROM + ZH PATCH";
     }
     if (lang == LauncherLang::Jp) {
-        if (!t.jp.compiled || !t.jp.assets_ready) return "MISSING JP ROM IN ASSETS";
         return "READY - OFFICIAL JP ROM";
     }
-    if (!t.en.compiled || !t.en.assets_ready) return "MISSING EN ROM IN ASSETS";
     return "READY - FAN EN ROM";
 }
 
 #ifdef __ANDROID__
 // On Android, unpack bundled read-only APK assets (fonts, translations, optional .jar/.sp)
-// into app-private external storage so DojaRuntime can read them with standard std::ifstream.
+// into app-private internal storage so DojaRuntime can read them with standard std::ifstream.
 void unpack_android_asset_if_missing(const std::string& asset_rel, const std::filesystem::path& dst) {
     std::error_code ec;
     if (std::filesystem::is_regular_file(dst, ec) && std::filesystem::file_size(dst, ec) > 0) {
@@ -167,9 +189,13 @@ std::string resolve_entry_path(const std::string& rel, const std::vector<std::st
     for (const auto& dir : search_dirs) {
         if (dir.empty()) continue;
         auto p = std::filesystem::path(dir) / rel;
-        if (std::filesystem::is_regular_file(p, ec)) return p.string();
+        if (std::filesystem::is_regular_file(p, ec) && std::filesystem::file_size(p, ec) > 0) {
+            return p.string();
+        }
     }
-    if (std::filesystem::is_regular_file(rel, ec)) return rel;
+    if (std::filesystem::is_regular_file(rel, ec) && std::filesystem::file_size(rel, ec) > 0) {
+        return rel;
+    }
     return rel;
 }
 
@@ -181,6 +207,43 @@ bool is_translation_ready(const std::string& fname, const std::vector<std::strin
     if (std::filesystem::is_regular_file(p1, ec) && std::filesystem::file_size(p1, ec) > 0) return true;
     std::string p2 = resolve_entry_path(rel_plain, search_dirs);
     if (std::filesystem::is_regular_file(p2, ec) && std::filesystem::file_size(p2, ec) > 0) return true;
+    return false;
+}
+
+void rescan_collection_titles(std::vector<CollectionTitle>& titles,
+                              const std::vector<std::string>& search_dirs) {
+    std::error_code ec;
+    auto check_variant_assets = [&](RomVariant& v, const char* tag) {
+        if (!v.compiled) {
+            v.jar_ready = false;
+            v.sp_ready = false;
+            v.assets_ready = false;
+            return;
+        }
+        std::string jp = resolve_entry_path(v.jar_rel, search_dirs);
+        std::string sp = resolve_entry_path(v.sp_rel, search_dirs);
+        v.jar_ready = std::filesystem::is_regular_file(jp, ec) && std::filesystem::file_size(jp, ec) > 0;
+        v.sp_ready = std::filesystem::is_regular_file(sp, ec) && std::filesystem::file_size(sp, ec) > 0;
+        v.assets_ready = v.jar_ready && v.sp_ready;
+        SDL_Log("RMEXE variant=%s ready=%d (jar=%d sp=%d) jar=%s sp=%s",
+                tag, v.assets_ready ? 1 : 0, v.jar_ready ? 1 : 0, v.sp_ready ? 1 : 0,
+                jp.c_str(), sp.c_str());
+    };
+    for (auto& t : titles) {
+        std::string id_s = t.id;
+        check_variant_assets(t.jp, (id_s + "_jp").c_str());
+        check_variant_assets(t.en, (id_s + "_en").c_str());
+        t.zh_pack_ready = is_translation_ready(t.zh_pack_name, search_dirs);
+        SDL_Log("RMEXE title=%s zh_pack_ready=%d", t.id, t.zh_pack_ready ? 1 : 0);
+    }
+}
+
+bool any_variant_missing(const std::vector<CollectionTitle>& titles) {
+    for (const auto& t : titles) {
+        if ((t.jp.compiled && !t.jp.assets_ready) || (t.en.compiled && !t.en.assets_ready)) {
+            return true;
+        }
+    }
     return false;
 }
 
@@ -204,7 +267,8 @@ void draw_launcher_char(SDL_Renderer* ren, char ch, int x, int y, int s) {
         {'.', 0b000000000000010}, {'(', 0b001010010010001}, {')', 0b100010010010100},
         {'[', 0b110100100100110}, {']', 0b011001001001011}, {'!', 0b010010010000010},
         {',', 0b000000000010100}, {'+', 0b000010111010000}, {'<', 0b001010100010001},
-        {'>', 0b100010001010100},
+        {'>', 0b100010001010100}, {'_', 0b000000000000111}, {'&', 0b010101010101011},
+        {'?', 0b110001010000010},
     };
     uint16_t bits = 0;
     for (const auto& g : kFont) {
@@ -230,16 +294,42 @@ void draw_launcher_text(SDL_Renderer* ren, const std::string& txt, int x, int y,
     }
 }
 
+void draw_launcher_text_clipped(SDL_Renderer* ren, const std::string& txt, int x, int y, int max_w, int s,
+                                uint8_t r, uint8_t g, uint8_t b, uint8_t a = 255) {
+    if (s <= 0 || max_w <= 0) return;
+    int max_chars = std::max(1, (max_w + s) / (4 * s));
+    if (static_cast<int>(txt.size()) <= max_chars) {
+        draw_launcher_text(ren, txt, x, y, s, r, g, b, a);
+    } else if (max_chars > 3) {
+        draw_launcher_text(ren, txt.substr(0, static_cast<size_t>(max_chars - 3)) + "...", x, y, s, r, g, b, a);
+    } else {
+        draw_launcher_text(ren, txt.substr(0, static_cast<size_t>(max_chars)), x, y, s, r, g, b, a);
+    }
+}
+
 void draw_launcher_text_centered(SDL_Renderer* ren, const std::string& txt, const SDL_Rect& box, int y, int s,
                                  uint8_t r, uint8_t g, uint8_t b, uint8_t a = 255) {
     int tw = txt.empty() ? 0 : static_cast<int>(txt.size()) * (4 * s) - s;
+    if (tw > box.w - 8) {
+        draw_launcher_text_clipped(ren, txt, box.x + 4, y, box.w - 8, s, r, g, b, a);
+        return;
+    }
     int x = box.x + std::max(0, (box.w - tw) / 2);
     draw_launcher_text(ren, txt, x, y, s, r, g, b, a);
 }
 
-bool run_collection_launcher(const std::vector<CollectionTitle>& titles,
+enum class BannerTone {
+    Info,
+    Success,
+    Warning,
+    Error,
+};
+
+bool run_collection_launcher(std::vector<CollectionTitle>& titles,
                              int& selected_title,
                              LauncherLang& selected_lang,
+                             const std::string& import_dest_root,
+                             const std::function<void()>& rescan_fn,
                              SDL_Window*& out_win,
                              SDL_Renderer*& out_ren) {
     out_win = nullptr;
@@ -249,6 +339,10 @@ bool run_collection_launcher(const std::vector<CollectionTitle>& titles,
         SDL_Log("RMEXE Launcher SDL_Init failed: %s", SDL_GetError());
         return false;
     }
+
+#if !defined(__ANDROID__) && !defined(__IPHONEOS__)
+    SDL_EventState(SDL_DROPFILE, SDL_ENABLE);
+#endif
 
 #if defined(__ANDROID__) || defined(__IPHONEOS__)
     uint32_t win_flags = SDL_WINDOW_SHOWN | SDL_WINDOW_FULLSCREEN_DESKTOP | SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI;
@@ -296,13 +390,114 @@ bool run_collection_launcher(const std::vector<CollectionTitle>& titles,
     const int n = static_cast<int>(titles.size());
     std::vector<SDL_Rect> card_rects(n);
     SDL_Rect lang_rects[3]{};
+    SDL_Rect action_rects[2]{};
+
+    std::string banner_text;
+    BannerTone banner_tone = BannerTone::Info;
+
+    auto set_default_banner_if_empty = [&]() {
+        if (!banner_text.empty()) return;
+        if (any_variant_missing(titles)) {
+#if defined(__ANDROID__) || defined(__IPHONEOS__)
+            banner_text = "TAP A CARD OR IMPORT (.ZIP / .JAR+.SP)";
+#else
+            banner_text = "DRAG & DROP .ZIP/.JAR/.SP OR CLICK IMPORT";
+#endif
+            banner_tone = BannerTone::Info;
+        }
+    };
+    set_default_banner_if_empty();
+
+    auto apply_import_result = [&](const rom_import::ImportResult& res, bool cancelled) {
+        if (cancelled) {
+            banner_text = "IMPORT CANCELLED";
+            banner_tone = BannerTone::Info;
+            return;
+        }
+        rescan_fn();
+        banner_text = res.summary;
+        int total = res.imported_jars + res.imported_sps;
+        if (total == 0) {
+            banner_tone = BannerTone::Error;
+            return;
+        }
+        if (banner_text.find("READY") != std::string::npos) {
+            banner_tone = BannerTone::Success;
+        } else {
+            banner_tone = BannerTone::Warning;
+        }
+
+        // If the currently selected slot is still not ready, jump selection to a newly ready slot.
+        if (!is_lang_ready(titles[selected_title], selected_lang)) {
+            for (int s = 0; s < 4; ++s) {
+                if (!res.slot_jar_imported[s] && !res.slot_sp_imported[s]) continue;
+                const auto& meta = rom_import::slot_meta(static_cast<rom_import::RomSlot>(s));
+                int tidx = -1;
+                const char* want_id = meta.is_lon ? "lon" : "pon";
+                for (int i = 0; i < n; ++i) {
+                    if (std::string(titles[i].id) == want_id) { tidx = i; break; }
+                }
+                if (tidx < 0) continue;
+                LauncherLang cand = meta.is_en ? LauncherLang::En
+                                               : (titles[tidx].zh_pack_ready ? LauncherLang::Zh : LauncherLang::Jp);
+                if (is_lang_ready(titles[tidx], cand)) {
+                    selected_title = tidx;
+                    selected_lang = cand;
+                    break;
+                }
+            }
+        }
+    };
+
+    auto trigger_import = [&](rom_import::RomSlot preferred_slot, bool folders_only) {
+        if (rom_import::is_platform_picker_busy()) return;
+        bool ok = rom_import::launch_platform_picker(import_dest_root, preferred_slot, folders_only);
+        if (!ok) {
+#if defined(__ANDROID__) || defined(__IPHONEOS__)
+            banner_text = "COULD NOT OPEN SYSTEM FILE PICKER";
+#else
+            banner_text = "NO FILE DIALOG - DRAG & DROP .ZIP/.JAR/.SP";
+#endif
+            banner_tone = BannerTone::Warning;
+        } else if (rom_import::is_platform_picker_busy()) {
+            banner_text = folders_only ? "SELECT FOLDER CONTAINING ROMS..." : "SELECT .ZIP, .JAR OR .SP FILES...";
+            banner_tone = BannerTone::Info;
+        }
+    };
+
+    auto trigger_rescan = [&]() {
+        rescan_fn();
+        int ready_variants = 0;
+        for (const auto& t : titles) {
+            if (t.jp.compiled && t.jp.assets_ready) ++ready_variants;
+            if (t.en.compiled && t.en.assets_ready) ++ready_variants;
+        }
+        if (ready_variants > 0) {
+            banner_text = "RESCANNED - " + std::to_string(ready_variants) + " ROM VARIANT(S) READY";
+            banner_tone = BannerTone::Success;
+        } else {
+            banner_text = "RESCANNED - NO COMPLETE ROM FOUND YET";
+            banner_tone = BannerTone::Warning;
+        }
+    };
 
     auto step_lang = [&](int delta) {
         int cur = (static_cast<int>(selected_lang) + delta + 3) % 3;
         selected_lang = static_cast<LauncherLang>(cur);
     };
 
+    const bool has_folder_picker = rom_import::platform_supports_folder_picker();
+
     while (running) {
+        // Poll any completed async import (Android SAF / iOS UIDocumentPicker / sync desktop dialog)
+        {
+            rom_import::ImportResult import_res;
+            bool import_cancelled = false;
+            if (rom_import::poll_platform_picker_result(import_res, import_cancelled)) {
+                apply_import_result(import_res, import_cancelled);
+            }
+        }
+
         int out_w = 0, out_h = 0;
         SDL_GetRendererOutputSize(ren, &out_w, &out_h);
         if (out_w <= 0 || out_h <= 0) {
@@ -330,19 +525,44 @@ bool run_collection_launcher(const std::vector<CollectionTitle>& titles,
 
         const int fs = std::clamp(card_w / 180, 2, 3);
         const int footer_h = fs * 14 + std::max(18, out_h / 36);
+        const int action_h = std::clamp(out_h / 12, 52, 76);
+        const int banner_h = std::max(34, fs * 10 + 16);
+        const int section_gap = std::max(12, out_h / 42);
+
         const int games_top = lang_y + lang_h + std::max(14, out_h / 32);
-        const int games_avail = std::max(140, out_h - games_top - footer_h - pad);
-        const int gap = std::max(14, games_avail / 18);
-        const int card_h = std::clamp((games_avail - gap * std::max(0, n - 1)) / std::max(1, n), 76, 175);
+        const int reserved_bottom = action_h + section_gap + banner_h + section_gap + footer_h + pad;
+        const int games_avail = std::max(150, out_h - games_top - reserved_bottom);
+        const int gap = std::max(12, games_avail / 18);
+        const int card_h = std::clamp((games_avail - gap * std::max(0, n - 1)) / std::max(1, n), 74, 165);
         for (int i = 0; i < n; ++i) {
             card_rects[i] = SDL_Rect{card_x, games_top + i * (card_h + gap), card_w, card_h};
         }
 
+        const int actions_y = (n > 0 ? (card_rects[n - 1].y + card_rects[n - 1].h) : games_top) + section_gap;
+        const int act_gap = std::max(10, card_w / 36);
+        const int act_w = (card_w - act_gap) / 2;
+        action_rects[0] = SDL_Rect{card_x, actions_y, act_w, action_h};
+        action_rects[1] = SDL_Rect{card_x + act_w + act_gap, actions_y, card_w - act_w - act_gap, action_h};
+        const int banner_y = actions_y + action_h + std::max(10, section_gap / 2);
+
+        std::vector<std::string> dropped_batch;
         SDL_Event ev;
         while (SDL_PollEvent(&ev)) {
             if (ev.type == SDL_QUIT || ev.type == SDL_APP_TERMINATING) {
                 running = false;
                 launched = false;
+            } else if (ev.type == SDL_APP_WILLENTERFOREGROUND || ev.type == SDL_APP_DIDENTERFOREGROUND) {
+                // Auto-rescan when user switches back from external Files app / file manager
+                rescan_fn();
+            } else if (ev.type == SDL_WINDOWEVENT &&
+                       (ev.window.event == SDL_WINDOWEVENT_FOCUS_GAINED ||
+                        ev.window.event == SDL_WINDOWEVENT_RESTORED)) {
+                rescan_fn();
+            } else if (ev.type == SDL_DROPFILE) {
+                if (ev.drop.file) {
+                    dropped_batch.emplace_back(ev.drop.file);
+                    SDL_free(ev.drop.file);
+                }
             } else if (ev.type == SDL_CONTROLLERDEVICEADDED || ev.type == SDL_CONTROLLERDEVICEREMOVED) {
                 refresh_pads();
             } else if (ev.type == SDL_CONTROLLERBUTTONDOWN) {
@@ -359,6 +579,16 @@ bool run_collection_launcher(const std::vector<CollectionTitle>& titles,
                     if (is_lang_ready(titles[selected_title], selected_lang)) {
                         launched = true;
                         running = false;
+                    } else {
+                        trigger_import(slot_for_selection(titles[selected_title], selected_lang), false);
+                    }
+                } else if (b == SDL_CONTROLLER_BUTTON_X) {
+                    trigger_import(slot_for_selection(titles[selected_title], selected_lang), false);
+                } else if (b == SDL_CONTROLLER_BUTTON_Y) {
+                    if (has_folder_picker) {
+                        trigger_import(rom_import::RomSlot::Auto, true);
+                    } else {
+                        trigger_rescan();
                     }
                 } else if (b == SDL_CONTROLLER_BUTTON_B || b == SDL_CONTROLLER_BUTTON_BACK) {
                     running = false;
@@ -391,19 +621,32 @@ bool run_collection_launcher(const std::vector<CollectionTitle>& titles,
                     step_lang(-1);
                 } else if (k == SDLK_RIGHT || k == SDLK_d) {
                     step_lang(1);
+                } else if (k == SDLK_i) {
+                    trigger_import(slot_for_selection(titles[selected_title], selected_lang), false);
+                } else if (k == SDLK_f && has_folder_picker) {
+                    trigger_import(rom_import::RomSlot::Auto, true);
+                } else if (k == SDLK_r) {
+                    trigger_rescan();
                 } else if (k == SDLK_RETURN || k == SDLK_SPACE || k == SDLK_z) {
                     if (is_lang_ready(titles[selected_title], selected_lang)) {
                         launched = true;
                         running = false;
+                    } else {
+                        trigger_import(slot_for_selection(titles[selected_title], selected_lang), false);
                     }
                 }
-            } else if (ev.type == SDL_FINGERUP || (ev.type == SDL_MOUSEBUTTONUP && ev.button.button == SDL_BUTTON_LEFT)) {
+            } else if (ev.type == SDL_FINGERUP ||
+                       (ev.type == SDL_MOUSEBUTTONUP &&
+                        ev.button.button == SDL_BUTTON_LEFT &&
+                        ev.button.which != SDL_TOUCH_MOUSEID)) {
                 int px = (ev.type == SDL_FINGERUP) ? static_cast<int>(ev.tfinger.x * out_w) : ev.button.x;
                 int py = (ev.type == SDL_FINGERUP) ? static_cast<int>(ev.tfinger.y * out_h) : ev.button.y;
+                auto hit = [&](const SDL_Rect& r) {
+                    return px >= r.x && px <= r.x + r.w && py >= r.y && py <= r.y + r.h;
+                };
                 bool handled = false;
                 for (int k = 0; k < 3; ++k) {
-                    const SDL_Rect& lr = lang_rects[k];
-                    if (px >= lr.x && px <= lr.x + lr.w && py >= lr.y && py <= lr.y + lr.h) {
+                    if (hit(lang_rects[k])) {
                         selected_lang = static_cast<LauncherLang>(k);
                         handled = true;
                         break;
@@ -411,25 +654,48 @@ bool run_collection_launcher(const std::vector<CollectionTitle>& titles,
                 }
                 if (!handled) {
                     for (int i = 0; i < n; ++i) {
-                        const SDL_Rect& r = card_rects[i];
-                        if (px >= r.x && px <= r.x + r.w && py >= r.y && py <= r.y + r.h) {
+                        if (hit(card_rects[i])) {
                             selected_title = i;
                             if (is_lang_ready(titles[i], selected_lang)) {
                                 launched = true;
                                 running = false;
+                            } else {
+                                trigger_import(slot_for_selection(titles[i], selected_lang), false);
                             }
+                            handled = true;
                             break;
+                        }
+                    }
+                }
+                if (!handled) {
+                    if (hit(action_rects[0])) {
+                        trigger_import(slot_for_selection(titles[selected_title], selected_lang), false);
+                    } else if (hit(action_rects[1])) {
+                        if (has_folder_picker) {
+                            trigger_import(rom_import::RomSlot::Auto, true);
+                        } else {
+                            trigger_rescan();
                         }
                     }
                 }
             }
         }
 
+        if (!dropped_batch.empty()) {
+            rom_import::ImportResult drop_res = rom_import::import_rom_paths(
+                dropped_batch, import_dest_root, slot_for_selection(titles[selected_title], selected_lang));
+            apply_import_result(drop_res, false);
+        }
+
         SDL_SetRenderDrawColor(ren, 10, 16, 32, 255);
         SDL_RenderClear(ren);
 
         draw_launcher_text(ren, "RMEXE COLLECTION", card_x, title_y, title_s, 96, 200, 255);
-        draw_launcher_text(ren, "L/R: LANG  U/D: GAME  ENTER: PLAY", card_x, sub_y, sub_s, 160, 185, 220);
+#if defined(__ANDROID__) || defined(__IPHONEOS__)
+        draw_launcher_text_clipped(ren, "TAP LANG / GAME OR IMPORT ROM", card_x, sub_y, card_w, sub_s, 160, 185, 220);
+#else
+        draw_launcher_text_clipped(ren, "L/R: LANG  U/D: GAME  I: IMPORT", card_x, sub_y, card_w, sub_s, 160, 185, 220);
+#endif
 
         static const char* kLangShort[3] = {"ZH", "JP", "EN"};
         static const char* kLangLong[3] = {"CHINESE", "JAPANESE", "ENGLISH"};
@@ -466,6 +732,9 @@ bool run_collection_launcher(const std::vector<CollectionTitle>& titles,
             const SDL_Rect& r = card_rects[i];
             const bool sel = (i == selected_title);
             const bool ok = is_lang_ready(titles[i], selected_lang);
+            const RomVariant& v = variant_for_lang(titles[i], selected_lang);
+            const bool partial = (!ok && v.compiled && (v.jar_ready || v.sp_ready));
+
             SDL_SetRenderDrawColor(ren, sel ? 26 : 16, sel ? 48 : 26, sel ? 88 : 50, 255);
             SDL_RenderFillRect(ren, &r);
             SDL_SetRenderDrawColor(ren, sel ? 88 : 48, sel ? 188 : 100, sel ? 255 : 160, 255);
@@ -475,18 +744,75 @@ bool run_collection_launcher(const std::vector<CollectionTitle>& titles,
                 SDL_RenderDrawRect(ren, &inner);
             }
             const int text_y = r.y + std::max(10, (card_h - (cs * 5 + 8 + sub_cs * 5 + 6 + sub_cs * 5)) / 2);
-            draw_launcher_text(ren, title_for_lang(titles[i], selected_lang), r.x + 18, text_y, cs,
-                               ok ? 245 : 140, ok ? 250 : 145, ok ? 255 : 160);
-            draw_launcher_text(ren, titles[i].subtitle, r.x + 18, text_y + cs * 5 + 6, sub_cs,
-                               160, 190, 230);
-            draw_launcher_text(ren, status_for_lang(titles[i], selected_lang),
-                               r.x + 18, text_y + cs * 5 + 6 + sub_cs * 5 + 6, sub_cs,
-                               ok ? 110 : 230, ok ? 220 : 100, ok ? 160 : 100);
+            draw_launcher_text_clipped(ren, title_for_lang(titles[i], selected_lang), r.x + 18, text_y, r.w - 36, cs,
+                                       ok ? 245 : 185, ok ? 250 : 195, ok ? 255 : 215);
+            draw_launcher_text_clipped(ren, titles[i].subtitle, r.x + 18, text_y + cs * 5 + 6, r.w - 36, sub_cs,
+                                       160, 190, 230);
+            uint8_t sr = ok ? 110 : (partial ? 245 : 240);
+            uint8_t sg = ok ? 225 : (partial ? 195 : 120);
+            uint8_t sb = ok ? 160 : (partial ? 85 : 110);
+            draw_launcher_text_clipped(ren, status_for_lang(titles[i], selected_lang),
+                                       r.x + 18, text_y + cs * 5 + 6 + sub_cs * 5 + 6, r.w - 36, sub_cs,
+                                       sr, sg, sb);
+        }
+
+        // Action buttons: IMPORT ROM + (IMPORT FOLDER on mobile / RESCAN on desktop)
+        const bool need_roms = any_variant_missing(titles);
+        const int as_top = std::clamp(std::min(act_w / 72, action_h / 24), 2, 3);
+        const int as_bot = std::max(2, as_top - 1);
+        const int act_txt_y = actions_y + std::max(6, (action_h - (as_top * 5 + 6 + as_bot * 5)) / 2);
+        {
+            const SDL_Rect& b0 = action_rects[0];
+            SDL_SetRenderDrawColor(ren, need_roms ? 24 : 18, need_roms ? 78 : 42, need_roms ? 92 : 68, 255);
+            SDL_RenderFillRect(ren, &b0);
+            SDL_SetRenderDrawColor(ren, need_roms ? 90 : 62, need_roms ? 225 : 140, need_roms ? 210 : 190, 255);
+            SDL_RenderDrawRect(ren, &b0);
+            if (need_roms) {
+                SDL_Rect inner{b0.x + 2, b0.y + 2, b0.w - 4, b0.h - 4};
+                SDL_RenderDrawRect(ren, &inner);
+            }
+            draw_launcher_text_centered(ren, "IMPORT ROM", b0, act_txt_y, as_top, 235, 252, 255);
+            draw_launcher_text_centered(ren, ".ZIP / .JAR / .SP", b0, act_txt_y + as_top * 5 + 6, as_bot, 145, 225, 215);
+
+            const SDL_Rect& b1 = action_rects[1];
+            SDL_SetRenderDrawColor(ren, 18, 36, 66, 255);
+            SDL_RenderFillRect(ren, &b1);
+            SDL_SetRenderDrawColor(ren, 74, 150, 220, 255);
+            SDL_RenderDrawRect(ren, &b1);
+            if (has_folder_picker) {
+                draw_launcher_text_centered(ren, "IMPORT FOLDER", b1, act_txt_y, as_top, 225, 240, 255);
+                draw_launcher_text_centered(ren, "SCAN ROM DIR", b1, act_txt_y + as_top * 5 + 6, as_bot, 150, 195, 235);
+            } else {
+                draw_launcher_text_centered(ren, "RESCAN", b1, act_txt_y, as_top, 225, 240, 255);
+                draw_launcher_text_centered(ren, "REFRESH ASSETS", b1, act_txt_y + as_top * 5 + 6, as_bot, 150, 195, 235);
+            }
+        }
+
+        // Feedback / guidance banner
+        if (!banner_text.empty()) {
+            SDL_Rect bbar{card_x, banner_y, card_w, banner_h};
+            uint8_t br = 14, bg = 24, bb = 44;
+            uint8_t dr = 56, dg = 110, db = 170;
+            uint8_t tr = 165, tg = 205, tb = 240;
+            if (banner_tone == BannerTone::Success) {
+                br = 14; bg = 42; bb = 34; dr = 75; dg = 205; db = 145; tr = 135; tg = 245; tb = 185;
+            } else if (banner_tone == BannerTone::Warning) {
+                br = 46; bg = 36; bb = 16; dr = 225; dg = 180; db = 75; tr = 250; tg = 215; tb = 120;
+            } else if (banner_tone == BannerTone::Error) {
+                br = 50; bg = 18; bb = 24; dr = 225; dg = 95; db = 95; tr = 250; tg = 145; tb = 145;
+            }
+            SDL_SetRenderDrawColor(ren, br, bg, bb, 255);
+            SDL_RenderFillRect(ren, &bbar);
+            SDL_SetRenderDrawColor(ren, dr, dg, db, 255);
+            SDL_RenderDrawRect(ren, &bbar);
+            const int bs = std::clamp(card_w / 220, 2, 3);
+            const int by = bbar.y + std::max(4, (bbar.h - bs * 5) / 2);
+            draw_launcher_text_centered(ren, banner_text, bbar, by, bs, tr, tg, tb);
         }
 
         const int footer_y = out_h - footer_h + 4;
-        draw_launcher_text(ren, "NOTE: ZH + JP SHARE ONE SAVE FILE.", card_x, footer_y, fs, 155, 185, 220);
-        draw_launcher_text(ren, "EN USES A SEPARATE SAVE (FAN EN ROM).", card_x, footer_y + fs * 5 + 5, fs, 155, 185, 220);
+        draw_launcher_text_clipped(ren, "NOTE: ZH + JP SHARE ONE SAVE FILE.", card_x, footer_y, card_w, fs, 155, 185, 220);
+        draw_launcher_text_clipped(ren, "EN USES A SEPARATE SAVE (FAN EN ROM).", card_x, footer_y + fs * 5 + 5, card_w, fs, 155, 185, 220);
 
         SDL_RenderPresent(ren);
         SDL_Delay(16);
@@ -572,7 +898,6 @@ int main(int argc, char** argv) {
     if (const char* ext = SDL_AndroidGetExternalStoragePath(); ext && *ext) {
         android_ext_dir = ext;
         rmexe::ensure_user_rom_dirs(android_ext_dir);
-        search_dirs.push_back(android_ext_dir);
     }
     if (data_dir.empty()) {
         if (const char* intr = SDL_AndroidGetInternalStoragePath(); intr && *intr) data_dir = intr;
@@ -581,7 +906,9 @@ int main(int argc, char** argv) {
     SDL_Log("RMEXE Android data_dir=%s ext_dir=%s", data_dir.c_str(), android_ext_dir.c_str());
     rmexe::bootstrap_android_assets(data_dir);
     if (asset_dir.empty()) asset_dir = data_dir;
-    search_dirs.push_back(data_dir);
+    // Prefer internal data_dir (in-app SAF imports & bundled assets), fallback to external Android/data (adb push)
+    if (!data_dir.empty()) search_dirs.push_back(data_dir);
+    if (!android_ext_dir.empty() && android_ext_dir != data_dir) search_dirs.push_back(android_ext_dir);
 #elif defined(__IPHONEOS__)
     if (data_dir.empty()) {
         // Prefer ~/Documents so files are directly visible & importable via the iPhone Files app (UIFileSharingEnabled)
@@ -602,8 +929,23 @@ int main(int argc, char** argv) {
         base_dir = b;
         SDL_free(b);
     }
-    if (!asset_dir.empty()) search_dirs.push_back(asset_dir);
-    if (!base_dir.empty()) search_dirs.push_back(base_dir);
+    if (!asset_dir.empty() &&
+        std::find(search_dirs.begin(), search_dirs.end(), asset_dir) == search_dirs.end()) {
+        search_dirs.push_back(asset_dir);
+    }
+    if (!base_dir.empty() &&
+        std::find(search_dirs.begin(), search_dirs.end(), base_dir) == search_dirs.end()) {
+        search_dirs.push_back(base_dir);
+    }
+
+    std::string import_dest_root;
+#if defined(__ANDROID__) || defined(__IPHONEOS__)
+    import_dest_root = !data_dir.empty() ? data_dir : asset_dir;
+#else
+    if (!asset_dir.empty()) import_dest_root = asset_dir;
+    else if (!base_dir.empty()) import_dest_root = base_dir;
+    else import_dest_root = ".";
+#endif
 
     std::vector<rmexe::CollectionTitle> titles;
     {
@@ -614,10 +956,10 @@ int main(int argc, char** argv) {
         pon.subtitle = "PHANTOM OF NETWORK";
         pon.zh_pack_name = "pon_zh.json";
 #ifdef RMEXE_HAVE_PON_JP
-        pon.jp = {true, false, "assets/PoN_jp/bin/PoN.jar", "assets/PoN_jp/sp/PoN.sp", &rmexe::game_pon_jp::get_game_module()};
+        pon.jp = {true, false, false, false, "assets/PoN_jp/bin/PoN.jar", "assets/PoN_jp/sp/PoN.sp", &rmexe::game_pon_jp::get_game_module()};
 #endif
 #ifdef RMEXE_HAVE_PON_EN
-        pon.en = {true, false, "assets/PoN/bin/PoN.jar", "assets/PoN/sp/PoN.sp", &rmexe::game_pon_en::get_game_module()};
+        pon.en = {true, false, false, false, "assets/PoN/bin/PoN.jar", "assets/PoN/sp/PoN.sp", &rmexe::game_pon_en::get_game_module()};
 #endif
         if (pon.jp.compiled || pon.en.compiled) titles.push_back(pon);
     }
@@ -629,29 +971,18 @@ int main(int argc, char** argv) {
         lon.subtitle = "LEGEND OF NETWORK";
         lon.zh_pack_name = "lon_zh.json";
 #ifdef RMEXE_HAVE_LON_JP
-        lon.jp = {true, false, "assets/LoN_jp/bin/LoN.jar", "assets/LoN_jp/sp/LoN.sp", &rmexe::game_lon_jp::get_game_module()};
+        lon.jp = {true, false, false, false, "assets/LoN_jp/bin/LoN.jar", "assets/LoN_jp/sp/LoN.sp", &rmexe::game_lon_jp::get_game_module()};
 #endif
 #ifdef RMEXE_HAVE_LON_EN
-        lon.en = {true, false, "assets/LoN/bin/LoN.jar", "assets/LoN/sp/LoN.sp", &rmexe::game_lon_en::get_game_module()};
+        lon.en = {true, false, false, false, "assets/LoN/bin/LoN.jar", "assets/LoN/sp/LoN.sp", &rmexe::game_lon_en::get_game_module()};
 #endif
         if (lon.jp.compiled || lon.en.compiled) titles.push_back(lon);
     }
 
-    std::error_code ec;
-    auto check_variant_assets = [&](rmexe::RomVariant& v, const char* tag) {
-        if (!v.compiled) return;
-        std::string jp = rmexe::resolve_entry_path(v.jar_rel, search_dirs);
-        std::string sp = rmexe::resolve_entry_path(v.sp_rel, search_dirs);
-        v.assets_ready = std::filesystem::is_regular_file(jp, ec) && std::filesystem::is_regular_file(sp, ec);
-        SDL_Log("RMEXE variant=%s ready=%d jar=%s sp=%s", tag, v.assets_ready ? 1 : 0, jp.c_str(), sp.c_str());
+    auto rescan_fn = [&]() {
+        rmexe::rescan_collection_titles(titles, search_dirs);
     };
-    for (auto& t : titles) {
-        std::string id_s = t.id;
-        check_variant_assets(t.jp, (id_s + "_jp").c_str());
-        check_variant_assets(t.en, (id_s + "_en").c_str());
-        t.zh_pack_ready = rmexe::is_translation_ready(t.zh_pack_name, search_dirs);
-        SDL_Log("RMEXE title=%s zh_pack_ready=%d", t.id, t.zh_pack_ready ? 1 : 0);
-    }
+    rescan_fn();
 
     int pick_title = 0;
     rmexe::LauncherLang pick_lang = has_req_lang ? req_lang : rmexe::LauncherLang::Zh;
@@ -737,7 +1068,7 @@ int main(int argc, char** argv) {
     } else if (headless) {
         proceed = found_default;
     } else {
-        proceed = rmexe::run_collection_launcher(titles, pick_title, pick_lang, shared_win, shared_ren);
+        proceed = rmexe::run_collection_launcher(titles, pick_title, pick_lang, import_dest_root, rescan_fn, shared_win, shared_ren);
     }
 
     if (!proceed || pick_title < 0 || pick_title >= static_cast<int>(titles.size())) {

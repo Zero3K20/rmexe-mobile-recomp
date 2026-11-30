@@ -58,6 +58,7 @@ jobs:
           cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DRMEXE_BUILD_COLLECTION=ON
           cmake --build build -j$(nproc)
           ./build/test_nettai_guard
+          ./build/test_rom_importer
       - name: Run quick PvP self-tests (when ROMs present)
         run: |
           if [ -x build/pon_jp_recomp ] || [ -x build/lon_jp_recomp ]; then
@@ -122,6 +123,7 @@ jobs:
             -DZLIB_SOURCE_DIR="$zlibDir"
           cmake --build build --config Release --parallel
           ./build/Release/test_nettai_guard.exe
+          ./build/Release/test_rom_importer.exe
       - name: Package Windows artifact (no copyrighted .jar/.sp)
         shell: pwsh
         run: |
@@ -170,6 +172,7 @@ jobs:
           cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DRMEXE_BUILD_COLLECTION=ON
           cmake --build build -j$(sysctl -n hw.ncpu)
           ./build/test_nettai_guard
+          ./build/test_rom_importer
       - name: Package macOS artifact (no copyrighted .jar/.sp)
         run: |
           mkdir -p dist/rmexe-macos-arm64/assets

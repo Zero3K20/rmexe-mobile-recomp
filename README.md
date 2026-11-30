@@ -94,7 +94,7 @@ cmake --build build -j$(nproc)
 
 ### Desktop (Windows / macOS / Linux)
 
-Place your own `.jar` and `.sp` files under `assets/` next to the extracted binaries (matching the table above), then launch either the unified 3-language collection launcher or an individual target:
+Launch `rmexe_collection` and either **drag & drop** your `.zip` / `.jar` / `.sp` files (or ROM folder) onto the launcher window, click **`IMPORT ROM`**, or manually place them under `assets/` next to the extracted binaries (matching the table above):
 
 ```bash
 # Unified PoN + LoN launcher (ZH / JP / EN)
@@ -109,18 +109,21 @@ Place your own `.jar` and `.sp` files under `assets/` next to the extracted bina
 
 ### Mobile (Android APK & iOS AltStore IPA)
 
-Public mobile releases contain **zero** copyrighted `.jar` / `.sp` files. Launch the app once so it creates the directory layout, then copy your own `.jar` and `.sp` files into:
+Public mobile releases contain **zero** copyrighted `.jar` / `.sp` files. Launch the app and tap any missing game card, **`IMPORT ROM`** (multi-select `.zip`, `.jar`, or `.sp`), or **`IMPORT FOLDER`** — the app automatically classifies PoN/LoN JP & EN files, extracts `.zip` archives, copies them into app storage, and refreshes the launcher immediately without needing `Android/data` access or a restart:
 
 - **Android** (`rmexe-collection-android-arm64.apk`, currently debug-signed):
-  ```text
-  /sdcard/Android/data/com.rmexe.recomp/files/assets/
-  ├── PoN_jp/bin/PoN.jar   &   PoN_jp/sp/PoN.sp   (required for PoN JP & ZH)
-  ├── PoN/bin/PoN.jar      &   PoN/sp/PoN.sp      (required for PoN EN)
-  ├── LoN_jp/bin/LoN.jar   &   LoN_jp/sp/LoN.sp   (required for LoN JP & ZH)
-  └── LoN/bin/LoN.jar      &   LoN/sp/LoN.sp      (required for LoN EN)
-  ```
+  - **Recommended**: Tap **`IMPORT ROM`** or **`IMPORT FOLDER`** directly in the launcher (uses system SAF file picker; works on Android 11–15+ with zero storage permissions).
+  - **Manual (`adb push` fallback)**:
+    ```text
+    /sdcard/Android/data/com.rmexe.recomp/files/assets/
+    ├── PoN_jp/bin/PoN.jar   &   PoN_jp/sp/PoN.sp   (required for PoN JP & ZH)
+    ├── PoN/bin/PoN.jar      &   PoN/sp/PoN.sp      (required for PoN EN)
+    ├── LoN_jp/bin/LoN.jar   &   LoN_jp/sp/LoN.sp   (required for LoN JP & ZH)
+    └── LoN/bin/LoN.jar      &   LoN/sp/LoN.sp      (required for LoN EN)
+    ```
 - **iOS** (`rmexe-collection-ios-altstore.ipa`, sideload via AltStore / SideStore):
-  Open the iOS **Files** app $\rightarrow$ **On My iPhone** $\rightarrow$ **RMEXE Collection** $\rightarrow$ `assets/` and place the same `PoN_jp/`, `PoN/`, `LoN_jp/`, `LoN/` folders there.
+  - **Recommended**: Tap **`IMPORT ROM`** or **`IMPORT FOLDER`** directly in the launcher (uses iOS Files `UIDocumentPickerViewController`).
+  - **Manual**: Open the iOS **Files** app $\rightarrow$ **On My iPhone** $\rightarrow$ **RMEXE Collection** $\rightarrow$ `assets/` and place the `PoN_jp/`, `PoN/`, `LoN_jp/`, `LoN/` folders there; returning to the app automatically rescans.
 
 ### Unified Server (`rmexe_server`) & Online / Offline Modes
 
