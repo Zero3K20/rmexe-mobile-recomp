@@ -38,11 +38,12 @@ if [ -z "${APP_PATH}" ]; then
     exit 1
 fi
 
-# Bundle non-copyrighted fonts & translations into the .app bundle
-mkdir -p "${APP_PATH}/assets/fonts" "${APP_PATH}/assets/translations"
+# Bundle non-copyrighted fonts, soundfonts & translations into the .app bundle
+mkdir -p "${APP_PATH}/assets/fonts" "${APP_PATH}/assets/soundfonts" "${APP_PATH}/assets/translations"
 cp -f "${ROOT_DIR}"/assets/fonts/*.ttf "${APP_PATH}/assets/fonts/" 2>/dev/null || true
 cp -f "${ROOT_DIR}"/assets/fonts/*.ttc "${APP_PATH}/assets/fonts/" 2>/dev/null || true
 cp -f "${ROOT_DIR}"/assets/fonts/*.otf "${APP_PATH}/assets/fonts/" 2>/dev/null || true
+cp -f "${ROOT_DIR}"/assets/soundfonts/*.sf2 "${APP_PATH}/assets/soundfonts/" 2>/dev/null || true
 cp -f "${ROOT_DIR}/assets/translations/pon_zh.json" "${APP_PATH}/assets/translations/" 2>/dev/null || true
 cp -f "${ROOT_DIR}/assets/translations/lon_zh.json" "${APP_PATH}/assets/translations/" 2>/dev/null || true
 

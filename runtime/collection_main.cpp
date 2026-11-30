@@ -137,6 +137,7 @@ void bootstrap_android_assets(const std::string& data_dir) {
     std::filesystem::path root(data_dir);
     static const char* kBundledFiles[] = {
         "fonts/wqy-microhei.ttc",
+        "soundfonts/GeneralUser-GS.sf2",
         "translations/pon_zh.json",
         "translations/lon_zh.json",
         "PoN_jp/bin/PoN.jar", "PoN_jp/sp/PoN.sp",

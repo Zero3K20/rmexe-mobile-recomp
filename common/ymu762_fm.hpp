@@ -282,21 +282,21 @@ inline YmFmPatch get_ymu762_patch(int prog) {
     } else if (gm == 80) {
         // 80: Lead 1 (Square) - Signature Rockman EXE Main Lead!
         // Pure odd-harmonic Yamaha 1:2 FM Square + subtle MA-5 stereo/detune pair
-        p.ratio_c1 = 1.0f; p.ratio_m1 = 2.0f; p.fb1 = 0.02f;
-        p.idx1_atk = 0.30f; p.idx1_sus = 0.25f; p.mod1_dec = 12.0f;
+        p.ratio_c1 = 1.0f; p.ratio_m1 = 2.0f; p.fb1 = 0.03f;
+        p.idx1_atk = 0.38f; p.idx1_sus = 0.31f; p.mod1_dec = 12.0f;
         p.ratio_c2 = 1.0f; p.ratio_m2 = 2.0f;
-        p.idx2_atk = 0.24f; p.idx2_sus = 0.21f; p.detune2_cents = 3.5f; p.mix2 = 0.28f;
-        p.atk_sec = 0.0022f; p.dec1_rate = 9.0f; p.sus_level = 0.84f;
-        p.rel_rate = 42.0f; p.ksl = 0.20f; p.gain = 0.98f;
+        p.idx2_atk = 0.28f; p.idx2_sus = 0.24f; p.detune2_cents = 3.5f; p.mix2 = 0.30f;
+        p.atk_sec = 0.0020f; p.dec1_rate = 9.0f; p.sus_level = 0.86f;
+        p.rel_rate = 42.0f; p.ksl = 0.18f; p.gain = 1.00f;
     } else if (gm == 81) {
         // 81: Lead 2 (Sawtooth) - Signature Rockman EXE Counter/Battle Lead!
-        // Warm Yamaha 1:1 feedback FM Sawtooth + MA-5 unison detune
-        p.ratio_c1 = 1.0f; p.ratio_m1 = 1.0f; p.fb1 = 0.16f;
-        p.idx1_atk = 0.39f; p.idx1_sus = 0.29f; p.mod1_dec = 11.0f;
-        p.ratio_c2 = 1.0f; p.ratio_m2 = 1.0f; p.fb2 = 0.14f;
-        p.idx2_atk = 0.33f; p.idx2_sus = 0.25f; p.detune2_cents = 5.5f; p.mix2 = 0.40f;
-        p.atk_sec = 0.0025f; p.dec1_rate = 9.0f; p.sus_level = 0.84f;
-        p.rel_rate = 40.0f; p.ksl = 0.22f; p.gain = 0.94f;
+        // Bright Yamaha 1:1 feedback FM Sawtooth + MA-5 unison detune
+        p.ratio_c1 = 1.0f; p.ratio_m1 = 1.0f; p.fb1 = 0.20f;
+        p.idx1_atk = 0.46f; p.idx1_sus = 0.36f; p.mod1_dec = 11.0f;
+        p.ratio_c2 = 1.0f; p.ratio_m2 = 1.0f; p.fb2 = 0.17f;
+        p.idx2_atk = 0.38f; p.idx2_sus = 0.29f; p.detune2_cents = 5.5f; p.mix2 = 0.42f;
+        p.atk_sec = 0.0022f; p.dec1_rate = 9.0f; p.sus_level = 0.86f;
+        p.rel_rate = 40.0f; p.ksl = 0.20f; p.gain = 0.96f;
     } else if (gm == 82 || gm == 83) {
         // 82, 83: Lead 3 (Calliope) / Chiff Lead
         p.ratio_c1 = 1.0f; p.ratio_m1 = 2.0f;

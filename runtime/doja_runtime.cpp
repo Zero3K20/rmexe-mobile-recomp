@@ -27,6 +27,19 @@
 #define STB_TRUETYPE_IMPLEMENTATION
 #include "../common/stb_truetype.h"
 
+#if defined(__GNUC__) || defined(__clang__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wunused-function"
+#pragma GCC diagnostic ignored "-Wmissing-field-initializers"
+#pragma GCC diagnostic ignored "-Wsign-compare"
+#pragma GCC diagnostic ignored "-Wunused-parameter"
+#endif
+#define TSF_IMPLEMENTATION
+#include "../common/tsf.h"
+#if defined(__GNUC__) || defined(__clang__)
+#pragma GCC diagnostic pop
+#endif
+
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -1508,8 +1521,34 @@ bool decode_gif(const uint8_t* data, size_t size, ImageData& img_out, PaletteDat
 }
 
 // ============================================================================
-// Yamaha MA-3 (YMU762) / MA-5 (YMU765) Stereo FM + Drum + SE + ADPCM Engine
+// Dual-Backend MLD Audio Engine: GM Wavetable (TinySoundFont SF2) + Yamaha MA-5 FM
 // ============================================================================
+inline bool has_sf2_extension(const std::filesystem::path& p) {
+    std::string ext = to_lower_ascii(p.extension().string());
+    return ext == ".sf2";
+}
+
+inline std::string friendly_sf2_display_name(const std::string& path_or_name) {
+    std::filesystem::path p(path_or_name);
+    std::string fn = to_lower_ascii(p.filename().string());
+    if (fn.find("generaluser") != std::string::npos) return "GeneralUser GS";
+    if (fn.find("timgm6mb") != std::string::npos || fn.find("timgm") != std::string::npos) return "TimGM 6MB";
+    if (fn.find("fluidr3") != std::string::npos) return "FluidR3 GM";
+    if (fn.find("sc-55") != std::string::npos || fn.find("sc55") != std::string::npos ||
+        fn.find("scc1") != std::string::npos) return "Roland SC-55";
+    if (fn.find("yxg50") != std::string::npos || fn.find("syxg50") != std::string::npos) return "Yamaha XG";
+    if (fn.find("ma-5") != std::string::npos || fn.find("ma5") != std::string::npos ||
+        fn.find("ymu765") != std::string::npos) return "Yamaha MA-5";
+    if (fn.find("faith") != std::string::npos || fn.find("doja") != std::string::npos) return "DoJa Faith";
+    if (fn.find("8mbgmsfx") != std::string::npos) return "8MB GM SFX";
+    if (fn.find("microgm") != std::string::npos) return "MicroGM";
+
+    std::string stem = p.stem().string();
+    if (stem.empty()) stem = p.filename().string();
+    if (stem.size() > 14) stem = stem.substr(0, 12) + "..";
+    return stem.empty() ? "SoundFont" : stem;
+}
+
 struct MldSound {
     std::vector<uint8_t> raw_mld;
     std::vector<int16_t> pcm; // Interleaved Stereo L/R (2 * total_frames)
@@ -1518,12 +1557,19 @@ struct MldSound {
     size_t loop_end_frame = 0;
     bool has_loop = false;
     bool synthesized = false;
+    uint32_t synth_gen = 0;
     int32_t duration_ms = 250;
 };
 
 struct MldAudioEngine {
     static constexpr int SAMPLE_RATE = 44100;
     static constexpr int NUM_PORTS = 4;
+
+    struct SoundFontEntry {
+        std::string path;
+        std::string file_name;
+        std::string display_name;
+    };
 
     struct PortState {
         int sound_id = -1;
@@ -1538,18 +1584,275 @@ struct MldAudioEngine {
 
     SDL_AudioDeviceID dev_id = 0;
     std::mutex mtx;
+    std::mutex sf2_mtx;
     std::vector<std::shared_ptr<MldSound>> sounds;
     std::unordered_map<uint64_t, int> mld_cache;
     PortState ports[NUM_PORTS];
     int master_volume = 100;
     bool muted = false;
 
+    // SoundFont Wavetable + FM Retro dual-backend state
+    std::vector<SoundFontEntry> sf2_list;
+    int active_sf2_idx = -1;     // 0..sf2_list.size()-1 = SF2 Wavetable; -1 = Yamaha MA-5 FM
+    bool sf2_initialized = false;
+    std::string cli_sf2_path;
+    int cli_synth_mode = -1;     // -1 = unset, 0 = FM, 1 = SF2
+    tsf* loaded_sf2 = nullptr;
+    int loaded_sf2_idx = -2;
+    uint32_t current_synth_gen = 1;
+
+    void init_soundfonts(const std::string& base_dir, const std::string& extra_asset_dir = "") {
+        std::lock_guard<std::mutex> lk(sf2_mtx);
+        if (sf2_initialized) return;
+        sf2_initialized = true;
+        sf2_list.clear();
+        active_sf2_idx = -1;
+
+        std::vector<std::string> seen_names;
+        auto try_register_sf2 = [&](const std::string& raw_path) {
+            if (raw_path.empty()) return;
+            std::error_code ec;
+            std::filesystem::path p(raw_path);
+            if (!std::filesystem::is_regular_file(p, ec)) return;
+            if (!has_sf2_extension(p)) return;
+            std::string fname = p.filename().string();
+            std::string key = to_lower_ascii(fname);
+            for (const auto& s : seen_names) {
+                if (s == key) return;
+            }
+            seen_names.push_back(key);
+            sf2_list.push_back({p.string(), fname, friendly_sf2_display_name(fname)});
+        };
+
+        // 1. Explicit CLI --soundfont override gets index 0 priority
+        if (!cli_sf2_path.empty()) {
+            try_register_sf2(resolve_runtime_path(cli_sf2_path, base_dir));
+        }
+
+        // 2. Scan soundfonts/ and assets/soundfonts/ directories
+        std::vector<std::string> sf2_dirs;
+        if (!extra_asset_dir.empty()) {
+            sf2_dirs.push_back((std::filesystem::path(extra_asset_dir) / "soundfonts").string());
+            sf2_dirs.push_back((std::filesystem::path(extra_asset_dir) / "assets" / "soundfonts").string());
+        }
+        if (!base_dir.empty()) {
+            sf2_dirs.push_back((std::filesystem::path(base_dir) / "soundfonts").string());
+            sf2_dirs.push_back((std::filesystem::path(base_dir) / "assets" / "soundfonts").string());
+        }
+        sf2_dirs.push_back("soundfonts");
+        sf2_dirs.push_back("assets/soundfonts");
+#if defined(__linux__) && !defined(__ANDROID__)
+        sf2_dirs.push_back("/usr/share/sounds/sf2");
+        sf2_dirs.push_back("/usr/share/soundfonts");
+#endif
+
+        // Prioritize GeneralUser-GS / TimGM / SC-55 if present in local asset dirs
+        const char* priority_names[] = {
+            "GeneralUser-GS.sf2", "GeneralUser_GS.sf2", "default.sf2", "gm.sf2",
+            "TimGM6mb.sf2", "FluidR3_GM.sf2"
+        };
+        for (const std::string& dir : sf2_dirs) {
+            for (const char* name : priority_names) {
+                try_register_sf2((std::filesystem::path(dir) / name).string());
+            }
+        }
+        for (const std::string& dir : sf2_dirs) {
+            std::error_code ec;
+            if (!std::filesystem::is_directory(dir, ec)) continue;
+            std::vector<std::string> found;
+            for (const auto& entry : std::filesystem::directory_iterator(dir, ec)) {
+                if (ec) break;
+                if (entry.is_regular_file(ec) && has_sf2_extension(entry.path())) {
+                    found.push_back(entry.path().string());
+                }
+            }
+            std::sort(found.begin(), found.end());
+            for (const std::string& f : found) {
+                try_register_sf2(f);
+            }
+        }
+
+        // Default to first discovered SoundFont (GM wavetable), or FM fallback if none exist
+        if (!sf2_list.empty()) {
+            active_sf2_idx = 0;
+        }
+        if (cli_synth_mode == 0) {
+            active_sf2_idx = -1;
+        } else if (cli_synth_mode == 1 && !sf2_list.empty()) {
+            active_sf2_idx = 0;
+        }
+    }
+
+    int total_synth_choices() const {
+        // sf2_list.size() SoundFonts + 1 built-in Yamaha MA-5 FM retro synth
+        return static_cast<int>(sf2_list.size()) + 1;
+    }
+
+    int current_synth_choice_pos() const {
+        if (active_sf2_idx >= 0 && active_sf2_idx < static_cast<int>(sf2_list.size())) {
+            return active_sf2_idx;
+        }
+        return static_cast<int>(sf2_list.size()); // Last choice = Yamaha MA-5 FM
+    }
+
+    bool is_sf2_mode() const {
+        return active_sf2_idx >= 0 && active_sf2_idx < static_cast<int>(sf2_list.size());
+    }
+
+    std::string current_sf2_filename() const {
+        if (active_sf2_idx >= 0 && active_sf2_idx < static_cast<int>(sf2_list.size())) {
+            return sf2_list[static_cast<size_t>(active_sf2_idx)].file_name;
+        }
+        return "";
+    }
+
+    std::string current_synth_display_name() const {
+        if (active_sf2_idx >= 0 && active_sf2_idx < static_cast<int>(sf2_list.size())) {
+            return sf2_list[static_cast<size_t>(active_sf2_idx)].display_name;
+        }
+        return "Yamaha MA-5 FM";
+    }
+
+    void select_synth_from_config(bool want_sf2, const std::string& sf2_name) {
+        std::lock_guard<std::mutex> lk(sf2_mtx);
+        if (!want_sf2 || sf2_list.empty()) {
+            active_sf2_idx = -1;
+            return;
+        }
+        if (!sf2_name.empty()) {
+            std::string target = to_lower_ascii(std::filesystem::path(sf2_name).filename().string());
+            for (size_t i = 0; i < sf2_list.size(); ++i) {
+                if (to_lower_ascii(sf2_list[i].file_name) == target) {
+                    active_sf2_idx = static_cast<int>(i);
+                    return;
+                }
+            }
+        }
+        active_sf2_idx = 0;
+    }
+
+    void apply_cli_synth_override() {
+        std::lock_guard<std::mutex> lk(sf2_mtx);
+        if (!cli_sf2_path.empty() && !sf2_list.empty()) {
+            active_sf2_idx = 0;
+        }
+        if (cli_synth_mode == 0) {
+            active_sf2_idx = -1;
+        } else if (cli_synth_mode == 1 && !sf2_list.empty()) {
+            if (active_sf2_idx < 0) active_sf2_idx = 0;
+        }
+    }
+
+    tsf* acquire_sf2_copy() {
+        std::lock_guard<std::mutex> lk(sf2_mtx);
+        if (active_sf2_idx < 0 || active_sf2_idx >= static_cast<int>(sf2_list.size())) {
+            return nullptr;
+        }
+        if (loaded_sf2 == nullptr || loaded_sf2_idx != active_sf2_idx) {
+            if (loaded_sf2 != nullptr) {
+                tsf_close(loaded_sf2);
+                loaded_sf2 = nullptr;
+                loaded_sf2_idx = -2;
+            }
+            const auto& entry = sf2_list[static_cast<size_t>(active_sf2_idx)];
+            loaded_sf2 = tsf_load_filename(entry.path.c_str());
+            if (loaded_sf2 != nullptr) {
+                loaded_sf2_idx = active_sf2_idx;
+            } else {
+                std::cerr << "Warning: failed to load SoundFont " << entry.path << "; falling back to Yamaha FM.\n";
+                return nullptr;
+            }
+        }
+        return tsf_copy(loaded_sf2);
+    }
+
+    void release_sf2_copy(tsf* copy) {
+        if (!copy) return;
+        std::lock_guard<std::mutex> lk(sf2_mtx);
+        tsf_close(copy);
+    }
+
+    void invalidate_and_hot_resynth() {
+        uint32_t new_gen = 0;
+        std::vector<int> active_sound_ids;
+        {
+            std::lock_guard<std::mutex> lk(mtx);
+            new_gen = ++current_synth_gen;
+            for (int p = 0; p < NUM_PORTS; ++p) {
+                if (ports[p].playing && ports[p].sound_id >= 0 &&
+                    static_cast<size_t>(ports[p].sound_id) < sounds.size()) {
+                    int sid = ports[p].sound_id;
+                    if (std::find(active_sound_ids.begin(), active_sound_ids.end(), sid) == active_sound_ids.end()) {
+                        active_sound_ids.push_back(sid);
+                    }
+                }
+            }
+            // Free cached PCM for inactive sounds; keep active ports playing seamlessly until swapped
+            for (size_t i = 0; i < sounds.size(); ++i) {
+                if (!sounds[i] || sounds[i]->raw_mld.empty()) continue;
+                bool is_active = std::find(active_sound_ids.begin(), active_sound_ids.end(), static_cast<int>(i)) != active_sound_ids.end();
+                if (!is_active) {
+                    sounds[i]->synthesized = false;
+                    sounds[i]->pcm.clear();
+                    sounds[i]->pcm.shrink_to_fit();
+                }
+            }
+        }
+        if (dev_id == 0 || active_sound_ids.empty()) return;
+
+        tsf* sf2_copy = acquire_sf2_copy();
+        for (int sid : active_sound_ids) {
+            std::shared_ptr<MldSound> snd_ptr;
+            {
+                std::lock_guard<std::mutex> lk(mtx);
+                if (sid >= 0 && static_cast<size_t>(sid) < sounds.size()) {
+                    snd_ptr = sounds[static_cast<size_t>(sid)];
+                }
+            }
+            if (!snd_ptr || snd_ptr->raw_mld.empty()) continue;
+            MldSound tmp;
+            tmp.raw_mld = snd_ptr->raw_mld;
+            synthesize_mld_impl(tmp, true, sf2_copy);
+            std::lock_guard<std::mutex> lk(mtx);
+            if (current_synth_gen == new_gen) {
+                snd_ptr->pcm = std::move(tmp.pcm);
+                snd_ptr->total_frames = tmp.total_frames;
+                snd_ptr->loop_start_frame = tmp.loop_start_frame;
+                snd_ptr->loop_end_frame = tmp.loop_end_frame;
+                snd_ptr->has_loop = tmp.has_loop;
+                snd_ptr->duration_ms = tmp.duration_ms;
+                snd_ptr->synth_gen = new_gen;
+                snd_ptr->synthesized = true;
+                for (int p = 0; p < NUM_PORTS; ++p) {
+                    if (ports[p].playing && ports[p].sound_id == sid && snd_ptr->total_frames > 0) {
+                        if (ports[p].frame_pos >= snd_ptr->total_frames) {
+                            ports[p].frame_pos = snd_ptr->has_loop ? snd_ptr->loop_start_frame : 0;
+                        }
+                    }
+                }
+            }
+        }
+        release_sf2_copy(sf2_copy);
+    }
+
+    void cycle_synth(int dir) {
+        int total = total_synth_choices();
+        if (total <= 1) return;
+        {
+            std::lock_guard<std::mutex> lk(sf2_mtx);
+            int cur = current_synth_choice_pos();
+            int next = (cur + dir + total) % total;
+            active_sf2_idx = (next < static_cast<int>(sf2_list.size())) ? next : -1;
+        }
+        invalidate_and_hot_resynth();
+    }
+
     void init_sdl_audio() {
         if (dev_id != 0) return;
         SDL_AudioSpec want{}, have{};
         want.freq = SAMPLE_RATE;
         want.format = AUDIO_S16SYS;
-        want.channels = 2; // Hardware Stereo for MFi5 Panpot & MA-5 Chorus/Room DSP
+        want.channels = 2; // Hardware Stereo for MFi5 Panpot & Room DSP
         want.samples = 1024;
         want.callback = &MldAudioEngine::sdl_audio_callback;
         want.userdata = this;
@@ -1563,6 +1866,12 @@ struct MldAudioEngine {
 
     ~MldAudioEngine() {
         shutdown_sdl_audio();
+        std::lock_guard<std::mutex> lk(sf2_mtx);
+        if (loaded_sf2 != nullptr) {
+            tsf_close(loaded_sf2);
+            loaded_sf2 = nullptr;
+            loaded_sf2_idx = -2;
+        }
     }
 
     void shutdown_sdl_audio() {
@@ -1684,7 +1993,7 @@ struct MldAudioEngine {
             auto snd = std::make_shared<MldSound>();
             snd->raw_mld.assign(data, data + size);
             // Fast 0.01ms metadata scan for duration_ms & has_loop (PCM synthesized lazily on first play)
-            synthesize_mld_impl(*snd, false);
+            synthesize_mld_impl(*snd, false, nullptr);
             int id = static_cast<int>(sounds.size());
             sounds.push_back(std::move(snd));
             mld_cache[h] = id;
@@ -1698,7 +2007,7 @@ struct MldAudioEngine {
         return id;
     }
 
-    static void synthesize_mld_impl(MldSound& snd, bool render_pcm) {
+    static void synthesize_mld_impl(MldSound& snd, bool render_pcm, tsf* sf2_inst = nullptr) {
         const uint8_t* data = snd.raw_mld.data();
         const size_t size = snd.raw_mld.size();
         if (size < 10 || std::memcmp(data, "melo", 4) != 0) {
@@ -1722,6 +2031,11 @@ struct MldAudioEngine {
         struct TickFloatEv {
             int32_t tick;
             float val;
+        };
+        struct TickProgEv {
+            int32_t tick;
+            int prog;
+            bool is_drum;
         };
         struct FrameFloatEv {
             size_t frame;
@@ -1750,6 +2064,7 @@ struct MldAudioEngine {
         };
 
         std::vector<TempoChange> tempos = {{0, 60.0 / (120.0 * 48.0)}};
+        std::vector<TickProgEv>  ch_prog_ticks[16];
         std::vector<TickFloatEv> ch_pitch_ticks[16];
         std::vector<TickFloatEv> ch_mod_ticks[16];
         std::vector<TickFloatEv> ch_vol_ticks[16];
@@ -1771,14 +2086,13 @@ struct MldAudioEngine {
         int bend_range[16];
         int bend_msb[16];
         int bend_lsb[16];
-        bool has_e9[16] = {false};
         bool is_drum[16] = {false};
         for (int i = 0; i < 16; ++i) {
             ch_vol[i] = 52;
             ch_pan[i] = 32;
             bend_range[i] = 2;
             bend_msb[i] = 32;
-            bend_lsb[i] = 0;
+            bend_lsb[i] = 32; // MFi3 fine pitch bend center is 32 (0x20)
         }
         is_drum[9] = true; // MFi2/MFi5 trac 2 voice 1 (ch 9) is standard percussion
 
@@ -1807,8 +2121,8 @@ struct MldAudioEngine {
                             if (tp + 5 > tend) break;
                             uint16_t slen = read_be16(data + tp + 3);
                             if (tp + 5 + slen <= tend && slen >= 3 &&
-                                data[tp + 5] == 0x01 && data[tp + 6] == 0x40) {
-                                has_dsp_fx = true; // Yamaha MA-5 DSP chorus/reverb SysEx
+                                ((data[tp + 5] == 0x01 && data[tp + 6] == 0x40) || data[tp + 5] == 0x71)) {
+                                has_dsp_fx = true; // Yamaha MA-5 / MFi3 DSP reverb/chorus SysEx
                             }
                             tp += 5 + slen;
                         } else {
@@ -1832,14 +2146,22 @@ struct MldAudioEngine {
                             } else if (cmd == 0xBA) {
                                 int d_ch = (arg >> 3) & 0x0F;
                                 is_drum[d_ch] = (arg & 1) != 0;
+                                ch_prog_ticks[d_ch].push_back({ticks, prog[d_ch], is_drum[d_ch]});
                             } else if (cmd == 0xE1) {
                                 int v = (arg >> 6) & 3;
                                 int ch = trac_idx * 4 + v;
-                                bank[ch] = (arg & 1) << 6;
+                                int bval = arg & 0x3F;
+                                if (bval == 52) {
+                                    is_drum[ch] = true;
+                                    bank[ch] = 0;
+                                } else {
+                                    bank[ch] = (bval & 1) << 6;
+                                }
                             } else if (cmd == 0xE0) {
                                 int v = (arg >> 6) & 3;
                                 int ch = trac_idx * 4 + v;
                                 prog[ch] = bank[ch] | (arg & 0x3F);
+                                ch_prog_ticks[ch].push_back({ticks, prog[ch], is_drum[ch]});
                             } else if (cmd == 0xE2) {
                                 int v = (arg >> 6) & 3;
                                 int ch = trac_idx * 4 + v;
@@ -1854,25 +2176,26 @@ struct MldAudioEngine {
                                 int v = (arg >> 6) & 3;
                                 int ch = trac_idx * 4 + v;
                                 bend_range[ch] = std::max(1, static_cast<int>(arg & 0x3F));
-                            } else if (cmd == 0xE4 || cmd == 0xE9) {
+                            } else if (cmd == 0xE9) {
+                                // MFi3 Pitch Bend Fine latch (center = 32; executed by immediately following 0xE4)
+                                int v = (arg >> 6) & 3;
+                                int ch = trac_idx * 4 + v;
+                                bend_lsb[ch] = arg & 0x3F;
+                            } else if (cmd == 0xE4 || cmd == 0xE8) {
+                                // 0xE4 = Pitch Bend Coarse execute; 0xE8 = Pitch Bend Fine immediate execute (both centered at 32)
                                 int v = (arg >> 6) & 3;
                                 int ch = trac_idx * 4 + v;
                                 if (cmd == 0xE4) {
                                     bend_msb[ch] = arg & 0x3F;
                                 } else {
                                     bend_lsb[ch] = arg & 0x3F;
-                                    has_e9[ch] = true;
                                 }
-                                double norm = 0.0;
-                                if (has_e9[ch]) {
-                                    int raw12 = (bend_msb[ch] << 6) | bend_lsb[ch];
-                                    norm = static_cast<double>(raw12 - 2048) / 2048.0;
-                                } else {
-                                    norm = static_cast<double>(bend_msb[ch] - 32) / 32.0;
-                                }
-                                float semi = static_cast<float>(norm * bend_range[ch]);
+                                double coarse = static_cast<double>(bend_msb[ch] - 32);
+                                double fine   = static_cast<double>(bend_lsb[ch] - 32) / 32.0;
+                                float semi = static_cast<float>(((coarse + fine) / 32.0) * bend_range[ch]);
                                 ch_pitch_ticks[ch].push_back({ticks, semi});
-                            } else if (cmd == 0xEA || cmd == 0xE8) {
+                            } else if (cmd == 0xEA) {
+                                // MFi3 Modulation Depth (vibrato, 0..63)
                                 int v = (arg >> 6) & 3;
                                 int ch = trac_idx * 4 + v;
                                 float mod_norm = static_cast<float>(arg & 0x3F) / 63.0f;
@@ -1975,6 +2298,186 @@ struct MldAudioEngine {
         std::vector<float> mix_l(total_frames, 0.0f);
         std::vector<float> mix_r(total_frames, 0.0f);
 
+        const float inv_sr = 1.0f / static_cast<float>(SAMPLE_RATE);
+
+        if (sf2_inst != nullptr) {
+            // ================================================================
+            // General MIDI PCM Wavetable Rendering via TinySoundFont (SF2)
+            // ================================================================
+            enum class TsfEvType : uint8_t {
+                Prog = 0,
+                Vol = 1,
+                Pan = 2,
+                Pitch = 3,
+                Mod = 4,
+                NoteOff = 5,
+                NoteOn = 6
+            };
+            struct TsfEv {
+                size_t frame;
+                TsfEvType type;
+                uint8_t ch;
+                uint8_t a;     // prog or midi_note
+                uint8_t b;     // is_drum or velocity
+                float fval;
+            };
+
+            std::vector<TsfEv> evs;
+            evs.reserve(notes.size() * 2 + 256);
+            for (int ch = 0; ch < 16; ++ch) {
+                for (const auto& ev : ch_prog_ticks[ch]) {
+                    size_t fr = static_cast<size_t>(tick_to_sec(ev.tick) * SAMPLE_RATE);
+                    if (fr < total_frames) {
+                        evs.push_back({fr, TsfEvType::Prog, static_cast<uint8_t>(ch),
+                                       static_cast<uint8_t>(ev.prog & 127), static_cast<uint8_t>(ev.is_drum ? 1 : 0), 0.0f});
+                    }
+                }
+                for (const auto& ev : ch_vol_ticks[ch]) {
+                    size_t fr = static_cast<size_t>(tick_to_sec(ev.tick) * SAMPLE_RATE);
+                    if (fr < total_frames) {
+                        evs.push_back({fr, TsfEvType::Vol, static_cast<uint8_t>(ch), 0, 0, ev.val});
+                    }
+                }
+                for (const auto& ev : ch_pan_ticks[ch]) {
+                    size_t fr = static_cast<size_t>(tick_to_sec(ev.tick) * SAMPLE_RATE);
+                    if (fr < total_frames) {
+                        evs.push_back({fr, TsfEvType::Pan, static_cast<uint8_t>(ch), 0, 0, ev.val});
+                    }
+                }
+                for (const auto& ev : ch_pitch_ticks[ch]) {
+                    size_t fr = static_cast<size_t>(tick_to_sec(ev.tick) * SAMPLE_RATE);
+                    if (fr < total_frames) {
+                        evs.push_back({fr, TsfEvType::Pitch, static_cast<uint8_t>(ch), 0, 0, ev.val});
+                    }
+                }
+                for (const auto& ev : ch_mod_ticks[ch]) {
+                    size_t fr = static_cast<size_t>(tick_to_sec(ev.tick) * SAMPLE_RATE);
+                    if (fr < total_frames) {
+                        evs.push_back({fr, TsfEvType::Mod, static_cast<uint8_t>(ch), 0, 0, ev.val});
+                    }
+                }
+            }
+            for (const auto& n : notes) {
+                size_t s0 = static_cast<size_t>(tick_to_sec(n.start_tick) * SAMPLE_RATE);
+                size_t s1 = static_cast<size_t>(tick_to_sec(n.end_tick) * SAMPLE_RATE);
+                if (s0 >= total_frames) continue;
+                int key = std::clamp(n.midi_note, 0, 127);
+                uint8_t vel = static_cast<uint8_t>(std::clamp(n.velocity, 1, 63));
+                evs.push_back({s0, TsfEvType::NoteOn, static_cast<uint8_t>(n.ch & 15), static_cast<uint8_t>(key), vel, 0.0f});
+                if (s1 > s0 && s1 < total_frames) {
+                    evs.push_back({s1, TsfEvType::NoteOff, static_cast<uint8_t>(n.ch & 15), static_cast<uint8_t>(key), 0, 0.0f});
+                }
+            }
+            std::stable_sort(evs.begin(), evs.end(), [](const TsfEv& a, const TsfEv& b) {
+                if (a.frame != b.frame) return a.frame < b.frame;
+                return static_cast<uint8_t>(a.type) < static_cast<uint8_t>(b.type);
+            });
+
+            tsf_reset(sf2_inst);
+            tsf_set_output(sf2_inst, TSF_STEREO_INTERLEAVED, SAMPLE_RATE, 0.0f);
+            tsf_set_max_voices(sf2_inst, 128);
+
+            const float def_vol_norm = 52.0f / 63.0f;
+            float cur_semi[16] = {0.0f};
+            float cur_mod[16] = {0.0f};
+            for (int ch = 0; ch < 16; ++ch) {
+                tsf_channel_set_presetnumber(sf2_inst, ch, 0, (ch == 9) ? 1 : 0);
+                tsf_channel_set_volume(sf2_inst, ch, def_vol_norm * def_vol_norm);
+                tsf_channel_set_pan(sf2_inst, ch, 0.5f);
+                tsf_channel_set_pitchrange(sf2_inst, ch, 24.0f);
+                tsf_channel_set_tuning(sf2_inst, ch, 0.0f);
+            }
+
+            const float sf2_master_gain = (static_cast<float>(master_mld_vol) / 110.0f) * 0.32f;
+            constexpr size_t kBlockFrames = 64;
+            float block_buf[kBlockFrames * 2];
+            double vib_phase = 0.0;
+            size_t ev_idx = 0;
+            size_t cur_frame = 0;
+
+            while (cur_frame < total_frames) {
+                while (ev_idx < evs.size() && evs[ev_idx].frame <= cur_frame) {
+                    const TsfEv& e = evs[ev_idx++];
+                    switch (e.type) {
+                        case TsfEvType::Prog:
+                            tsf_channel_set_presetnumber(sf2_inst, e.ch, e.b ? 0 : static_cast<int>(e.a), e.b ? 1 : 0);
+                            break;
+                        case TsfEvType::Vol: {
+                            float vn = std::clamp(e.fval, 0.0f, 1.0f);
+                            tsf_channel_set_volume(sf2_inst, e.ch, vn * vn);
+                            break;
+                        }
+                        case TsfEvType::Pan: {
+                            float pn = (std::abs(e.fval - 32.0f) < 0.5f) ? 0.5f : std::clamp(e.fval / 63.0f, 0.0f, 1.0f);
+                            tsf_channel_set_pan(sf2_inst, e.ch, pn);
+                            break;
+                        }
+                        case TsfEvType::Pitch:
+                            cur_semi[e.ch] = e.fval;
+                            tsf_channel_set_tuning(sf2_inst, e.ch, cur_semi[e.ch]);
+                            break;
+                        case TsfEvType::Mod:
+                            cur_mod[e.ch] = e.fval;
+                            if (e.fval <= 0.001f) {
+                                tsf_channel_set_tuning(sf2_inst, e.ch, cur_semi[e.ch]);
+                            }
+                            break;
+                        case TsfEvType::NoteOff:
+                            tsf_channel_note_off(sf2_inst, e.ch, e.a);
+                            break;
+                        case TsfEvType::NoteOn: {
+                            float vn = std::clamp(static_cast<float>(e.b) / 63.0f, 0.02f, 1.0f);
+                            tsf_channel_note_on(sf2_inst, e.ch, e.a, vn);
+                            break;
+                        }
+                    }
+                }
+
+                size_t next_frame = total_frames;
+                if (ev_idx < evs.size() && evs[ev_idx].frame < next_frame) {
+                    next_frame = evs[ev_idx].frame;
+                }
+                size_t step = std::min(kBlockFrames, next_frame - cur_frame);
+                if (step == 0) continue;
+
+                // Apply 5.8 Hz vibrato LFO on channels with active MFi3 modulation depth (0xEA)
+                vib_phase += 5.8 * static_cast<double>(step) * inv_sr;
+                float lfo_val = rom.sample_car(audio::WS_SINE, vib_phase);
+                for (int ch = 0; ch < 16; ++ch) {
+                    if (cur_mod[ch] > 0.001f) {
+                        float vib_semi = cur_mod[ch] * 0.34f * lfo_val;
+                        tsf_channel_set_tuning(sf2_inst, ch, cur_semi[ch] + vib_semi);
+                    }
+                }
+
+                tsf_render_float(sf2_inst, block_buf, static_cast<int>(step), 0);
+                for (size_t i = 0; i < step; ++i) {
+                    mix_l[cur_frame + i] = block_buf[i * 2] * sf2_master_gain;
+                    mix_r[cur_frame + i] = block_buf[i * 2 + 1] * sf2_master_gain;
+                }
+                cur_frame += step;
+            }
+
+            // Wrap release tails seamlessly across the loop boundary for looping BGM tracks
+            if (snd.has_loop && snd.loop_end_frame > snd.loop_start_frame) {
+                size_t loop_len = snd.loop_end_frame - snd.loop_start_frame;
+                size_t tail_frames = std::min<size_t>(loop_len, static_cast<size_t>(SAMPLE_RATE / 2));
+                tsf_note_off_all(sf2_inst);
+                size_t done = 0;
+                while (done < tail_frames && tsf_active_voice_count(sf2_inst) > 0) {
+                    size_t step = std::min(kBlockFrames, tail_frames - done);
+                    tsf_render_float(sf2_inst, block_buf, static_cast<int>(step), 0);
+                    for (size_t i = 0; i < step; ++i) {
+                        size_t pos = done + i;
+                        float fade = 1.0f - static_cast<float>(pos) / static_cast<float>(tail_frames);
+                        float g = sf2_master_gain * fade;
+                        mix_l[snd.loop_start_frame + pos] += block_buf[i * 2] * g;
+                        mix_r[snd.loop_start_frame + pos] += block_buf[i * 2 + 1] * g;
+                    }
+                    done += step;
+                }
+            }
+        } else {
         // Convert per-channel parameter events to sorted sample-frame timelines for O(1) cursor lookup
         auto calc_pan_gains = [](float pan_val, float& out_l, float& out_r) {
             // Map 0..63 across natural 78% stereo stage (theta in [0.11..0.89] * pi/2)
@@ -2005,8 +2508,7 @@ struct MldAudioEngine {
             }
         }
 
-        const float inv_sr = 1.0f / static_cast<float>(SAMPLE_RATE);
-        const float master_track_gain = (static_cast<float>(master_mld_vol) / 110.0f) * 0.255f;
+        const float master_track_gain = (static_cast<float>(master_mld_vol) / 110.0f) * 0.275f;
 
         // Per-channel cursors (notes within each channel are monotonically ordered in start_tick)
         size_t cur_pitch_idx[16] = {0};
@@ -2049,8 +2551,8 @@ struct MldAudioEngine {
             if (s_end <= s0) continue;
 
             const float vel_norm = static_cast<float>(n.velocity) / 63.0f;
-            // Slightly gentle velocity curve so soft backing harmonies stay audible & musical
-            const float vel_gain = (0.22f + 0.78f * vel_norm) * master_track_gain;
+            // Expressive quadratic-weighted velocity curve preserving dynamic contrast
+            const float vel_gain = (0.10f + 0.90f * vel_norm * vel_norm) * master_track_gain;
             if (vel_gain <= 0.0005f) continue;
 
             // Advance channel baseline cursors up to s0
@@ -2439,6 +2941,7 @@ struct MldAudioEngine {
                 mix_r[s] += v * cur_pr;
             }
         }
+        } // end FM backend branch
 
         // Mix 8kHz ADPCM stream events (upsampled to 44.1kHz stereo center)
         if (!adpcm_8k.empty()) {
@@ -2475,11 +2978,11 @@ struct MldAudioEngine {
             }
         }
 
-        // Yamaha MA-5 Stereo Early-Reflection / Micro-Chorus DSP for BGM tracks
+        // Stereo Early-Reflection / Micro-Room DSP for BGM tracks
         if ((snd.has_loop || has_dsp_fx) && total_frames > 1200) {
             constexpr size_t kDelayL = 582; // ~13.2 ms
             constexpr size_t kDelayR = 869; // ~19.7 ms
-            constexpr float kWet = 0.115f;
+            const float kWet = (sf2_inst != nullptr) ? 0.080f : 0.115f;
             float lp_l = 0.0f, lp_r = 0.0f;
 
             // Pre-warm filter state from end of loop so loop-back reflection is seamless
@@ -2521,12 +3024,11 @@ struct MldAudioEngine {
             }
         }
 
-        // Convert stereo float mix to interleaved int16 PCM with warm soft-knee saturation
+        // Convert stereo float mix to interleaved int16 PCM with smooth tanh soft-limiter
         snd.pcm.resize(total_frames * 2);
-        auto soft_sat = [](float x) -> int16_t {
-            // Smooth Padé tanh-like curve: linear at normal levels, zero hard-clipping on peaks
-            float y = x / (1.0f + 0.28f * std::abs(x));
-            y = std::clamp(y * 1.24f, -1.0f, 1.0f);
+        auto soft_sat = [is_sf2 = (sf2_inst != nullptr)](float x) -> int16_t {
+            // Smooth asymptotic tanh limiter: transparent at normal levels, zero hard-clipping on peaks
+            float y = is_sf2 ? std::tanh(x * 1.05f) : std::clamp((x / (1.0f + 0.28f * std::abs(x))) * 1.24f, -1.0f, 1.0f);
             return static_cast<int16_t>(y * 30500.0f);
         };
         for (size_t f = 0; f < total_frames; ++f) {
@@ -2540,25 +3042,30 @@ struct MldAudioEngine {
         if (port < 0 || port >= NUM_PORTS) return;
         std::shared_ptr<MldSound> snd_ptr;
         bool need_synth = false;
+        uint32_t target_gen = 0;
         {
             std::lock_guard<std::mutex> lk(mtx);
             if (sound_id < 0 || static_cast<size_t>(sound_id) >= sounds.size()) return;
             snd_ptr = sounds[sound_id];
-            need_synth = (dev_id != 0 && !snd_ptr->synthesized);
+            target_gen = current_synth_gen;
+            need_synth = (dev_id != 0 && (!snd_ptr->synthesized || snd_ptr->synth_gen != target_gen));
         }
         if (need_synth && snd_ptr) {
             // Synthesize outside audio callback lock so active ports never stutter
+            tsf* sf2_copy = acquire_sf2_copy();
             MldSound tmp;
             tmp.raw_mld = snd_ptr->raw_mld;
-            synthesize_mld_impl(tmp, true);
+            synthesize_mld_impl(tmp, true, sf2_copy);
+            release_sf2_copy(sf2_copy);
             std::lock_guard<std::mutex> lk(mtx);
-            if (!snd_ptr->synthesized) {
+            if (current_synth_gen == target_gen && (!snd_ptr->synthesized || snd_ptr->synth_gen != target_gen)) {
                 snd_ptr->pcm = std::move(tmp.pcm);
                 snd_ptr->total_frames = tmp.total_frames;
                 snd_ptr->loop_start_frame = tmp.loop_start_frame;
                 snd_ptr->loop_end_frame = tmp.loop_end_frame;
                 snd_ptr->has_loop = tmp.has_loop;
                 snd_ptr->duration_ms = tmp.duration_ms;
+                snd_ptr->synth_gen = target_gen;
                 snd_ptr->synthesized = true;
             }
         }
@@ -2793,6 +3300,9 @@ struct UiInputManager {
     bool hd_font_mode = true;  // true = native window-resolution HD smooth font (default), false = 12px pixel font
     std::string hd_font_name;
     std::string pixel_font_name;
+    bool audio_use_sf2 = true; // true = GM SoundFont wavetable (default when .sf2 available), false = Yamaha MA-5 FM
+    std::string soundfont_name;
+    bool has_cfg_audio_synth = false;
     bool is_fullscreen = false;
     std::string soft_label_left;
     std::string soft_label_right;
@@ -3076,6 +3586,12 @@ struct UiInputManager {
                 g_ft.select_font_by_name(false, pixel_font_name);
             }
         }
+        if (g_audio.sf2_initialized) {
+            if (has_cfg_audio_synth) {
+                g_audio.select_synth_from_config(audio_use_sf2, soundfont_name);
+            }
+            g_audio.apply_cli_synth_override();
+        }
         if (has_cli_pvp_bo3) {
             pvp_bo3_mode = cli_pvp_bo3;
         }
@@ -3135,6 +3651,13 @@ struct UiInputManager {
                 hd_font_name = val;
             } else if (key == "pixel_font" && !val.empty()) {
                 pixel_font_name = val;
+            } else if (key == "audio_synth" && !val.empty()) {
+                std::string lv = to_lower_ascii(val);
+                audio_use_sf2 = !(lv == "fm" || lv == "ymu" || lv == "0");
+                has_cfg_audio_synth = true;
+            } else if (key == "soundfont" && !val.empty()) {
+                soundfont_name = val;
+                has_cfg_audio_synth = true;
             } else if (key == "online_mode") {
                 online_mode = (std::atoi(val.c_str()) != 0);
             } else if (key == "server_url" && !val.empty()) {
@@ -3233,6 +3756,8 @@ struct UiInputManager {
         out << "hd_font_mode=" << (hd_font_mode ? 1 : 0) << "\n";
         if (!hd_font_name.empty()) out << "hd_font=" << hd_font_name << "\n";
         if (!pixel_font_name.empty()) out << "pixel_font=" << pixel_font_name << "\n";
+        out << "audio_synth=" << (audio_use_sf2 ? "sf2" : "fm") << "\n";
+        if (!soundfont_name.empty()) out << "soundfont=" << soundfont_name << "\n";
         out << "show_softkey_bar=" << (show_softkey_bar ? 1 : 0) << "\n";
         out << "online_mode=" << (online_mode ? 1 : 0) << "\n";
         out << "server_url=" << server_url << "\n";
@@ -3820,20 +4345,23 @@ struct UiInputManager {
     // 3: 玩家昵称 (Enter to type/paste nickname)
     // 4: 通信模式 (Online Server / Local Offline)
     // 5: 主音量
-    // 6: 帧率模式 (60 FPS / 15 FPS)
-    // 7: 字体模式 (高清平滑 HD / 原版像素 12px)
-    // 9: 底部软键栏
-    // 10: 语言/汉化 (简体中文 / 日文原版 JP；粉丝英化版 ROM 仅支持英文)
-    // 10: 减负与作弊设置 (Submenu)
-    // 11..22: Keybindings (ACT_COUNT = 12)
-    // 23: 恢复默认按键配置
-    // 24: 返回游戏 (Resume)
-    // 25: 保存进度并退出
-    static constexpr int ASSIST_ROW_IDX = 11;
-    static constexpr int SAVE_ROW_IDX = 12;
-    static constexpr int BIND_START_ROW = 13;
-    static constexpr int BIND_END_ROW = BIND_START_ROW + ACT_COUNT; // 25
-    static constexpr int TOTAL_ROWS = BIND_END_ROW + 3;             // 28
+    // 6: 音乐音源 (GM SoundFont 波表 / 怀旧 Yamaha MA-5 FM)
+    // 7: 帧率模式 (60 FPS / 15 FPS)
+    // 8: 字体模式 (高清平滑 HD / 原版像素 12px)
+    // 9: 当前字体
+    // 10: 底部软键栏
+    // 11: 语言/汉化 (简体中文 / 日文原版 JP；粉丝英化版 ROM 仅支持英文)
+    // 12: 减负与作弊设置 (Submenu)
+    // 13: 存档管理 (Submenu)
+    // 14..25: Keybindings (ACT_COUNT = 12)
+    // 26: 恢复默认按键配置
+    // 27: 返回游戏 (Resume)
+    // 28: 保存进度并退出
+    static constexpr int ASSIST_ROW_IDX = 12;
+    static constexpr int SAVE_ROW_IDX = 13;
+    static constexpr int BIND_START_ROW = 14;
+    static constexpr int BIND_END_ROW = BIND_START_ROW + ACT_COUNT; // 26
+    static constexpr int TOTAL_ROWS = BIND_END_ROW + 3;             // 29
     static constexpr int ASSIST_TOTAL_ROWS = 17;
     static constexpr int SAVE_TOTAL_ROWS = 4;
     static constexpr int VISIBLE_ROWS = 9;
@@ -4085,6 +4613,25 @@ struct UiInputManager {
         int nxt = (cur < 0) ? 0 : ((cur + dir + static_cast<int>(presets.size())) % static_cast<int>(presets.size()));
         server_url = presets[static_cast<size_t>(nxt)];
         connect_and_probe_server();
+    }
+
+    void cycle_audio_synth(int dir) {
+        int total = g_audio.total_synth_choices();
+        if (total <= 1) {
+            show_toast("未检测到 .sf2 音色库 (可放 .sf2 到 soundfonts/)", 130);
+            return;
+        }
+        g_audio.cycle_synth(dir);
+        audio_use_sf2 = g_audio.is_sf2_mode();
+        if (audio_use_sf2) {
+            soundfont_name = g_audio.current_sf2_filename();
+        }
+        has_cfg_audio_synth = true;
+        save_config();
+        std::string dname = g_audio.current_synth_display_name();
+        int pos = g_audio.current_synth_choice_pos() + 1;
+        std::string prefix = audio_use_sf2 ? "波表音源: " : "怀旧音源: ";
+        show_toast(prefix + dname + " (" + std::to_string(pos) + "/" + std::to_string(total) + ")", 95);
     }
 
     void toggle_fps_mode() {
@@ -4703,16 +5250,18 @@ struct UiInputManager {
                     }
                     save_config();
                 } else if (overlay_sel_row == 6) {
-                    toggle_fps_mode();
+                    cycle_audio_synth(dir);
                 } else if (overlay_sel_row == 7) {
-                    toggle_font_mode();
+                    toggle_fps_mode();
                 } else if (overlay_sel_row == 8) {
-                    cycle_active_font(dir);
+                    toggle_font_mode();
                 } else if (overlay_sel_row == 9) {
+                    cycle_active_font(dir);
+                } else if (overlay_sel_row == 10) {
                     show_softkey_bar = !show_softkey_bar;
                     apply_softbar_geometry(win, ren, scale);
                     save_config();
-                } else if (overlay_sel_row == 10) {
+                } else if (overlay_sel_row == 11) {
                     toggle_language_mode();
                 } else if (overlay_sel_row == ASSIST_ROW_IDX) {
                     enter_subpage(1);
@@ -4758,16 +5307,18 @@ struct UiInputManager {
                     }
                     save_config();
                 } else if (overlay_sel_row == 6) {
-                    toggle_fps_mode();
+                    cycle_audio_synth(1);
                 } else if (overlay_sel_row == 7) {
-                    toggle_font_mode();
+                    toggle_fps_mode();
                 } else if (overlay_sel_row == 8) {
-                    cycle_active_font(1);
+                    toggle_font_mode();
                 } else if (overlay_sel_row == 9) {
+                    cycle_active_font(1);
+                } else if (overlay_sel_row == 10) {
                     show_softkey_bar = !show_softkey_bar;
                     apply_softbar_geometry(win, ren, scale);
                     save_config();
-                } else if (overlay_sel_row == 10) {
+                } else if (overlay_sel_row == 11) {
                     toggle_language_mode();
                 } else if (overlay_sel_row == ASSIST_ROW_IDX) {
                     enter_subpage(1);
@@ -5146,14 +5697,28 @@ struct UiInputManager {
                 std::string vstr = muted ? ("< 静音 (" + std::to_string(vol) + "%) >") : ("< " + std::to_string(vol) + "% >");
                 ui_draw_text(vstr, 102, ry + 12, muted ? 0xFFFF8888u : 0xFF88FFAAu);
             } else if (r == 6) {
+                ui_draw_text("音乐音源", 8, ry + 12, is_sel ? 0xFFFFFFFFu : 0xFFD0DCF0u);
+                int total = g_audio.total_synth_choices();
+                bool sf2_on = g_audio.is_sf2_mode();
+                std::string dname = g_audio.current_synth_display_name();
+                std::string astr;
+                if (total > 1) {
+                    int pos = g_audio.current_synth_choice_pos() + 1;
+                    astr = "< " + dname + " (" + std::to_string(pos) + "/" + std::to_string(total) + ") >";
+                } else {
+                    astr = dname;
+                }
+                int ax = std::max(64, std::min(84, 228 - measure_ui_text(astr)));
+                ui_draw_text(astr, ax, ry + 12, sf2_on ? 0xFF88FFAAu : 0xFFFFD874u);
+            } else if (r == 7) {
                 ui_draw_text("帧率模式", 8, ry + 12, is_sel ? 0xFFFFFFFFu : 0xFFD0DCF0u);
                 std::string fstr = high_fps_mode ? "< 60 FPS 丝滑插值 >" : "< 15 FPS 原版帧率 >";
                 ui_draw_text(fstr, 84, ry + 12, high_fps_mode ? 0xFF88FFAAu : 0xFFFFD874u);
-            } else if (r == 7) {
+            } else if (r == 8) {
                 ui_draw_text("字体模式", 8, ry + 12, is_sel ? 0xFFFFFFFFu : 0xFFD0DCF0u);
                 std::string fmstr = hd_font_mode ? "< 高清平滑 (HD) >" : "< 原版像素 (12px) >";
                 ui_draw_text(fmstr, 84, ry + 12, hd_font_mode ? 0xFF74D8FFu : 0xFFFFD874u);
-            } else if (r == 8) {
+            } else if (r == 9) {
                 ui_draw_text("当前字体", 8, ry + 12, is_sel ? 0xFFFFFFFFu : 0xFFD0DCF0u);
                 size_t cnt = g_ft.selectable_font_count(hd_font_mode);
                 std::string dname = g_ft.current_font_display_name(hd_font_mode);
@@ -5166,11 +5731,11 @@ struct UiInputManager {
                 }
                 int fx = std::max(68, std::min(84, 228 - measure_ui_text(fstr)));
                 ui_draw_text(fstr, fx, ry + 12, hd_font_mode ? 0xFF88EEFFu : 0xFFFFE088u);
-            } else if (r == 9) {
+            } else if (r == 10) {
                 ui_draw_text("底部软键栏", 8, ry + 12, is_sel ? 0xFFFFFFFFu : 0xFFD0DCF0u);
                 std::string sstr = show_softkey_bar ? "< 开启 >" : "< 关闭 >";
                 ui_draw_text(sstr, 110, ry + 12, show_softkey_bar ? 0xFF88FFAAu : 0xFF98A8C0u);
-            } else if (r == 10) {
+            } else if (r == 11) {
                 if (is_en_rom) {
                     ui_draw_text("当前语言", 8, ry + 12, is_sel ? 0xFFFFFFFFu : 0xFFD0DCF0u);
                     ui_draw_text("English (粉丝英化版 ROM)", 84, ry + 12, 0xFF74D8FFu);
@@ -5314,7 +5879,9 @@ struct UiInputManager {
                 ui_draw_text("Enter:手动输入/粘贴地址  ←→:预设切换", 6, 211, 0xFF88EEFFu);
             } else if (overlay_sel_row == 3) {
                 ui_draw_text("Enter:输入/粘贴昵称 (自动保存)", 14, 211, 0xFFFFEC88u);
-            } else if (overlay_sel_row == 8) {
+            } else if (overlay_sel_row == 6) {
+                ui_draw_text("←→/Enter:切换波表SF2/怀旧FM (即时生效)", 4, 211, 0xFF88FFAAu);
+            } else if (overlay_sel_row == 9) {
                 ui_draw_text("←→/Enter:切换当前模式字体 (即时生效)", 8, 211, 0xFF74D8FFu);
             } else if (overlay_sel_row == ASSIST_ROW_IDX) {
                 ui_draw_text("Enter:进入百倍炮/减伤/Boss潜行等设置", 8, 211, 0xFFFFD874u);
@@ -6121,6 +6688,19 @@ void set_cli_font_paths(const std::string& pixel_font, const std::string& hd_fon
     if (!hd_font.empty()) g_ft.cli_hd_font_path = hd_font;
 }
 
+void set_cli_audio_synth_mode(int mode) {
+    if (mode == 0 || mode == 1) {
+        g_audio.cli_synth_mode = mode;
+    }
+}
+
+void set_cli_soundfont_path(const std::string& sf2_path) {
+    if (!sf2_path.empty()) {
+        g_audio.cli_sf2_path = sf2_path;
+        if (g_audio.cli_synth_mode < 0) g_audio.cli_synth_mode = 1;
+    }
+}
+
 void set_cli_pvp_bo3(bool v) {
     g_ui.has_cli_pvp_bo3 = true;
     g_ui.cli_pvp_bo3 = v;
@@ -6452,6 +7032,7 @@ bool DojaRuntime::init(const std::string& jar_path, const std::string& sp_path, 
     std::fill(std::begin(fb_pix_text_), std::end(fb_pix_text_), 0u);
 
     g_ft.init(base_dir, asset_dir_);
+    g_audio.init_soundfonts(base_dir, asset_dir_);
 
     // Load ScratchPad (.sp) in memory (Copy-on-Write)
     std::ifstream sp_file(sp_path_, std::ios::binary);

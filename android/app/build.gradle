@@ -70,6 +70,10 @@ tasks.register("syncRmexeAssets", Copy) {
         include "*.ttf", "*.ttc", "*.otf"
         into "fonts"
     }
+    from(new File(repoRoot, "assets/soundfonts")) {
+        include "*.sf2"
+        into "soundfonts"
+    }
     from(new File(repoRoot, "assets/translations")) {
         include "pon_zh.json", "lon_zh.json"
         into "translations"
