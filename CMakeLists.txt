@@ -275,6 +275,9 @@ if(RMEXE_BUILD_COLLECTION)
                 ${COLLECTION_GEN_SRCS}
                 runtime/collection_main.cpp
             )
+            if(MSVC)
+                target_compile_options(rmexe_collection PRIVATE /utf-8)
+            endif()
             target_compile_definitions(rmexe_collection PRIVATE ${COLLECTION_DEFS})
             target_link_libraries(rmexe_collection PRIVATE doja_runtime)
             if(WIN32)
