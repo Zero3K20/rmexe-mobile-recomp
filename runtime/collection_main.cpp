@@ -113,6 +113,7 @@ const char* status_for_lang(const CollectionTitle& t, LauncherLang lang) {
         return is_en ? "EN BUILD NOT INCLUDED" : "JP BUILD NOT INCLUDED";
     }
     if (!v.assets_ready) {
+#if defined(__ANDROID__) || defined(__IPHONEOS__)
         if (v.jar_ready && !v.sp_ready) {
             return is_en ? "MISSING EN .SP - TAP TO IMPORT" : "MISSING JP .SP - TAP TO IMPORT";
         }
@@ -120,6 +121,15 @@ const char* status_for_lang(const CollectionTitle& t, LauncherLang lang) {
             return is_en ? "MISSING EN .JAR - TAP TO IMPORT" : "MISSING JP .JAR - TAP TO IMPORT";
         }
         return is_en ? "MISSING EN ROM - TAP TO IMPORT" : "MISSING JP ROM - TAP TO IMPORT";
+#else
+        if (v.jar_ready && !v.sp_ready) {
+            return is_en ? "MISSING EN .SP - CLICK TO IMPORT" : "MISSING JP .SP - CLICK TO IMPORT";
+        }
+        if (!v.jar_ready && v.sp_ready) {
+            return is_en ? "MISSING EN .JAR - CLICK TO IMPORT" : "MISSING JP .JAR - CLICK TO IMPORT";
+        }
+        return is_en ? "MISSING EN ROM - CLICK TO IMPORT" : "MISSING JP ROM - CLICK TO IMPORT";
+#endif
     }
     if (lang == LauncherLang::Zh) {
         if (!t.zh_pack_ready) return "MISSING ZH PATCH IN ASSETS";
@@ -330,41 +340,52 @@ bool run_collection_launcher(std::vector<CollectionTitle>& titles,
                              LauncherLang& selected_lang,
                              const std::string& import_dest_root,
                              const std::function<void()>& rescan_fn,
-                             SDL_Window*& out_win,
-                             SDL_Renderer*& out_ren) {
-    out_win = nullptr;
-    out_ren = nullptr;
+                             int desktop_scale,
+                             SDL_Window*& io_win,
+                             SDL_Renderer*& io_ren) {
     if (titles.empty()) return false;
-    if (SDL_Init(SDL_INIT_TIMER | SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_GAMECONTROLLER) != 0) {
-        SDL_Log("RMEXE Launcher SDL_Init failed: %s", SDL_GetError());
-        return false;
+    SDL_Window* win = io_win;
+    SDL_Renderer* ren = io_ren;
+    if (!win || !ren) {
+        if (SDL_WasInit(SDL_INIT_VIDEO) == 0) {
+            if (SDL_Init(SDL_INIT_TIMER | SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_GAMECONTROLLER) != 0) {
+                SDL_Log("RMEXE Launcher SDL_Init failed: %s", SDL_GetError());
+                return false;
+            }
+        }
+#if defined(__ANDROID__) || defined(__IPHONEOS__)
+        uint32_t win_flags = SDL_WINDOW_SHOWN | SDL_WINDOW_FULLSCREEN_DESKTOP | SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI;
+        int init_w = 0, init_h = 0;
+#else
+        uint32_t win_flags = SDL_WINDOW_SHOWN | SDL_WINDOW_RESIZABLE;
+        int ds = std::clamp(desktop_scale, 2, 4);
+        int init_w = 240 * ds;
+        int init_h = 260 * ds;
+#endif
+        win = SDL_CreateWindow("RMEXE Mobile Collection (PoN + LoN)",
+                               SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
+                               init_w, init_h, win_flags);
+        if (!win) {
+            SDL_Log("RMEXE Launcher SDL_CreateWindow failed: %s", SDL_GetError());
+            return false;
+        }
+        ren = SDL_CreateRenderer(win, -1, SDL_RENDERER_ACCELERATED | SDL_RENDERER_PRESENTVSYNC);
+        if (!ren) ren = SDL_CreateRenderer(win, -1, SDL_RENDERER_SOFTWARE);
+        if (!ren) {
+            SDL_Log("RMEXE Launcher SDL_CreateRenderer failed: %s", SDL_GetError());
+            SDL_DestroyWindow(win);
+            return false;
+        }
+    } else {
+        SDL_SetWindowTitle(win, "RMEXE Mobile Collection (PoN + LoN)");
+        SDL_RenderSetLogicalSize(ren, 0, 0);
+        SDL_Event stale{};
+        while (SDL_PollEvent(&stale)) {}
     }
 
 #if !defined(__ANDROID__) && !defined(__IPHONEOS__)
     SDL_EventState(SDL_DROPFILE, SDL_ENABLE);
 #endif
-
-#if defined(__ANDROID__) || defined(__IPHONEOS__)
-    uint32_t win_flags = SDL_WINDOW_SHOWN | SDL_WINDOW_FULLSCREEN_DESKTOP | SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI;
-    int init_w = 0, init_h = 0;
-#else
-    uint32_t win_flags = SDL_WINDOW_SHOWN | SDL_WINDOW_RESIZABLE;
-    int init_w = 540, init_h = 900;
-#endif
-    SDL_Window* win = SDL_CreateWindow("RMEXE Mobile Collection (PoN + LoN)",
-                                       SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
-                                       init_w, init_h, win_flags);
-    if (!win) {
-        SDL_Log("RMEXE Launcher SDL_CreateWindow failed: %s", SDL_GetError());
-        return false;
-    }
-    SDL_Renderer* ren = SDL_CreateRenderer(win, -1, SDL_RENDERER_ACCELERATED | SDL_RENDERER_PRESENTVSYNC);
-    if (!ren) ren = SDL_CreateRenderer(win, -1, SDL_RENDERER_SOFTWARE);
-    if (!ren) {
-        SDL_Log("RMEXE Launcher SDL_CreateRenderer failed: %s", SDL_GetError());
-        SDL_DestroyWindow(win);
-        return false;
-    }
 
     std::vector<SDL_GameController*> pads;
     auto refresh_pads = [&]() {
@@ -826,9 +847,11 @@ bool run_collection_launcher(std::vector<CollectionTitle>& titles,
     if (launched) {
         // Keep the existing SDL_Window and SDL_Renderer alive for DojaRuntime
         // (avoids tearing down Android Surface/GLES context between launcher and game).
-        out_win = win;
-        out_ren = ren;
+        io_win = win;
+        io_ren = ren;
     } else {
+        io_win = nullptr;
+        io_ren = nullptr;
         SDL_DestroyRenderer(ren);
         SDL_DestroyWindow(win);
         SDL_Quit();
@@ -863,15 +886,41 @@ int main(int argc, char** argv) {
     bool has_req_lang = false;
     rmexe::LauncherLang req_lang = rmexe::LauncherLang::Zh;
     bool cli_touch_flag = false;
+    std::string config_path;
+    std::string cli_pixel_font;
+    std::string cli_hd_font;
 
     for (int i = 1; i < argc; ++i) {
         std::string arg = argv[i];
         if (arg == "--game" && i + 1 < argc) req_game = rmexe::to_lower_ascii(argv[++i]);
         else if (arg == "--data-dir" && i + 1 < argc) data_dir = argv[++i];
         else if (arg == "--asset-dir" && i + 1 < argc) asset_dir = argv[++i];
+        else if (arg == "--config" && i + 1 < argc) config_path = argv[++i];
+        else if (arg == "--server" && i + 1 < argc) rmexe::set_network_server(argv[++i], true);
+        else if (arg == "--offline") rmexe::set_network_server("", false);
+        else if (arg == "--pvp-bo3") rmexe::set_cli_pvp_bo3(true);
+        else if (arg == "--uid" && i + 1 < argc) rmexe::set_player_identity(argv[++i], "");
+        else if (arg == "--name" && i + 1 < argc) rmexe::set_player_identity("", argv[++i]);
         else if (arg == "--scale" && i + 1 < argc) scale = std::max(1, std::atoi(argv[++i]));
         else if (arg == "--fps" && i + 1 < argc) { fps = std::max(15, std::atoi(argv[++i])); rmexe::set_cli_fps_override(fps); }
-        else if (arg == "--max-frames" && i + 1 < argc) max_frames = std::atoi(argv[++i]);
+        else if (arg == "--font-mode" && i + 1 < argc) {
+            std::string fm = rmexe::to_lower_ascii(argv[++i]);
+            if (fm == "pixel" || fm == "12px" || fm == "0" || fm == "pix") rmexe::set_cli_font_mode(0);
+            else if (fm == "hd" || fm == "smooth" || fm == "1") rmexe::set_cli_font_mode(1);
+        } else if (arg == "--font" && i + 1 < argc) {
+            cli_pixel_font = argv[++i];
+            cli_hd_font = cli_pixel_font;
+        } else if (arg == "--pixel-font" && i + 1 < argc) {
+            cli_pixel_font = argv[++i];
+        } else if (arg == "--hd-font" && i + 1 < argc) {
+            cli_hd_font = argv[++i];
+        } else if ((arg == "--soundfont" || arg == "--sf2") && i + 1 < argc) {
+            rmexe::set_cli_soundfont_path(argv[++i]);
+        } else if ((arg == "--audio-synth" || arg == "--audio-mode") && i + 1 < argc) {
+            std::string am = rmexe::to_lower_ascii(argv[++i]);
+            if (am == "fm" || am == "ymu" || am == "retro" || am == "0") rmexe::set_cli_audio_synth_mode(0);
+            else if (am == "sf2" || am == "wavetable" || am == "gm" || am == "1") rmexe::set_cli_audio_synth_mode(1);
+        } else if (arg == "--max-frames" && i + 1 < argc) max_frames = std::atoi(argv[++i]);
         else if (arg == "--headless") headless = true;
         else if (arg == "--fast-forward") fast_forward = true;
         else if (arg == "--touch") { touch_mode = true; cli_touch_flag = true; }
@@ -888,9 +937,26 @@ int main(int argc, char** argv) {
                 req_lang = rmexe::LauncherLang::En;
                 has_req_lang = true;
             }
+        } else if (arg == "--help" || arg == "-h") {
+            std::cout << "Usage: " << argv[0] << " [options]\n"
+                      << "  --game <pon|lon>      Skip launcher and boot game directly\n"
+                      << "  --lang <zh|jp|en>     Select language (syncs both game & UI)\n"
+                      << "  --scale <int>         Window scale factor (default: 3 -> 720x780)\n"
+                      << "  --fps <int>           Target render FPS (default: 60)\n"
+                      << "  --server <host:port>  Connect to rmexe_server\n"
+                      << "  --offline             Use built-in offline Capcom i-mode simulation\n"
+                      << "  --name <nick>         Override player nickname\n"
+                      << "  --font-mode <hd|pixel> Font rendering mode\n"
+                      << "  --audio-synth <sf2|fm> Audio synthesizer backend\n"
+                      << "  --asset-dir <dir>     Override asset root directory\n"
+                      << "  --data-dir <dir>      Override save/config data directory\n";
+            return 0;
         }
     }
     (void)cli_touch_flag;
+    if (!cli_pixel_font.empty() || !cli_hd_font.empty()) {
+        rmexe::set_cli_font_paths(cli_pixel_font, cli_hd_font);
+    }
 
     std::vector<std::string> search_dirs;
 #ifdef __ANDROID__
@@ -1027,105 +1093,126 @@ int main(int argc, char** argv) {
         }
     }
 
-    bool proceed = false;
     SDL_Window* shared_win = nullptr;
     SDL_Renderer* shared_ren = nullptr;
-    if (!req_game.empty()) {
-        auto find_title_idx = [&](const std::string& tid) -> int {
-            for (int i = 0; i < static_cast<int>(titles.size()); ++i) {
-                if (tid == titles[i].id) return i;
-            }
-            return -1;
-        };
-        if (req_game == "pon_jp" || req_game == "lon_jp") {
-            int idx = find_title_idx(req_game.substr(0, 3));
-            if (idx >= 0) {
-                pick_title = idx;
-                pick_lang = (has_req_lang && req_lang == rmexe::LauncherLang::Jp) ? rmexe::LauncherLang::Jp : rmexe::LauncherLang::Zh;
-                legacy_explicit_rom = true;
-                proceed = titles[idx].jp.compiled;
-            }
-        } else if (req_game == "pon_en" || req_game == "lon_en") {
-            int idx = find_title_idx(req_game.substr(0, 3));
-            if (idx >= 0) {
-                pick_title = idx;
-                pick_lang = rmexe::LauncherLang::En;
-                legacy_explicit_rom = true;
-                proceed = titles[idx].en.compiled;
-            }
-        } else {
-            int idx = find_title_idx(req_game);
-            if (idx >= 0) {
-                pick_title = idx;
-                if (has_req_lang) {
-                    pick_lang = req_lang;
-                } else {
-                    find_first_ready_lang(titles[idx], rmexe::LauncherLang::Zh, pick_lang);
+    bool first_iteration = true;
+
+    while (true) {
+        bool proceed = false;
+        if (first_iteration && !req_game.empty()) {
+            auto find_title_idx = [&](const std::string& tid) -> int {
+                for (int i = 0; i < static_cast<int>(titles.size()); ++i) {
+                    if (tid == titles[i].id) return i;
                 }
-                proceed = rmexe::variant_for_lang(titles[idx], pick_lang).compiled;
+                return -1;
+            };
+            if (req_game == "pon_jp" || req_game == "lon_jp") {
+                int idx = find_title_idx(req_game.substr(0, 3));
+                if (idx >= 0) {
+                    pick_title = idx;
+                    pick_lang = (has_req_lang && req_lang == rmexe::LauncherLang::Jp) ? rmexe::LauncherLang::Jp : rmexe::LauncherLang::Zh;
+                    legacy_explicit_rom = true;
+                    proceed = titles[idx].jp.compiled;
+                }
+            } else if (req_game == "pon_en" || req_game == "lon_en") {
+                int idx = find_title_idx(req_game.substr(0, 3));
+                if (idx >= 0) {
+                    pick_title = idx;
+                    pick_lang = rmexe::LauncherLang::En;
+                    legacy_explicit_rom = true;
+                    proceed = titles[idx].en.compiled;
+                }
+            } else {
+                int idx = find_title_idx(req_game);
+                if (idx >= 0) {
+                    pick_title = idx;
+                    if (has_req_lang) {
+                        pick_lang = req_lang;
+                    } else {
+                        find_first_ready_lang(titles[idx], rmexe::LauncherLang::Zh, pick_lang);
+                    }
+                    proceed = rmexe::variant_for_lang(titles[idx], pick_lang).compiled;
+                }
+            }
+        } else if (headless) {
+            proceed = first_iteration && found_default;
+        } else {
+            rescan_fn();
+            proceed = rmexe::run_collection_launcher(titles, pick_title, pick_lang, import_dest_root, rescan_fn, scale, shared_win, shared_ren);
+        }
+        first_iteration = false;
+
+        if (!proceed || pick_title < 0 || pick_title >= static_cast<int>(titles.size())) {
+            SDL_Log("RMEXE launcher exited without selecting a game (proceed=%d, pick_title=%d)", proceed ? 1 : 0, pick_title);
+            return 0;
+        }
+
+        const auto& chosen_title = titles[pick_title];
+        const auto& chosen_var = rmexe::variant_for_lang(chosen_title, pick_lang);
+        if (!chosen_var.compiled || !chosen_var.mod) {
+            SDL_Log("RMEXE selected variant not compiled (title=%s, lang=%d)", chosen_title.id, static_cast<int>(pick_lang));
+            return 1;
+        }
+
+        if (legacy_explicit_rom) {
+            if (!req_lang_raw.empty()) rmexe::set_cli_lang_mode(req_lang_raw);
+            else rmexe::clear_cli_lang_mode();
+        } else if (pick_lang == rmexe::LauncherLang::Zh) {
+            rmexe::set_cli_lang_mode("zh");
+        } else if (pick_lang == rmexe::LauncherLang::Jp) {
+            rmexe::set_cli_lang_mode("orig");
+        } else {
+            rmexe::clear_cli_lang_mode();
+        }
+
+        std::string jar_path = rmexe::resolve_entry_path(chosen_var.jar_rel, search_dirs);
+        std::string sp_path = rmexe::resolve_entry_path(chosen_var.sp_rel, search_dirs);
+        std::string win_title = rmexe::title_for_lang(chosen_title, pick_lang);
+        SDL_Log("RMEXE launching %s lang=%d (jar=%s, sp=%s)", chosen_title.id, static_cast<int>(pick_lang), jar_path.c_str(), sp_path.c_str());
+
+        bool returned_to_launcher = false;
+        {
+            rmexe::DojaRuntime rt;
+            if (shared_win && shared_ren) {
+                rt.attach_external_sdl(shared_win, shared_ren);
+            }
+            if (!config_path.empty()) rt.set_config_path(config_path);
+            if (!data_dir.empty()) rt.set_data_dir(data_dir);
+            if (!asset_dir.empty()) rt.set_asset_dir(asset_dir);
+            rt.set_touch_controls(touch_mode);
+            rt.set_collection_mode(!headless);
+            rt.set_headless(headless);
+            rt.set_render_fps(fps);
+            rt.set_fast_forward(fast_forward);
+            if (max_frames > 0) rt.set_max_frames(max_frames);
+            rt.set_game_module(chosen_var.mod);
+
+            if (!rt.init(jar_path, sp_path, "", scale, win_title)) {
+                SDL_Log("RMEXE DojaRuntime::init FAILED for %s", chosen_title.id);
+                return 1;
+            }
+
+            try {
+                chosen_var.mod->static_init(rt);
+                rmexe::Ref app = chosen_var.mod->create_app_main(rt);
+                chosen_var.mod->start_app(rt, app);
+            } catch (const rmexe::ReturnToLauncherException&) {
+                SDL_Log("RMEXE returned to collection launcher");
+                returned_to_launcher = true;
+            } catch (const rmexe::JavaException& ex) {
+                SDL_Log("RMEXE Uncaught JavaException ref=%d", ex.exc_ref);
+                std::cerr << "[Uncaught JavaException] ref=" << ex.exc_ref << "\n";
+                return 2;
+            } catch (const std::exception& ex) {
+                SDL_Log("RMEXE Fatal Error: %s", ex.what());
+                std::cerr << "[Fatal Error] " << ex.what() << "\n";
+                return 3;
             }
         }
-    } else if (headless) {
-        proceed = found_default;
-    } else {
-        proceed = rmexe::run_collection_launcher(titles, pick_title, pick_lang, import_dest_root, rescan_fn, shared_win, shared_ren);
-    }
-
-    if (!proceed || pick_title < 0 || pick_title >= static_cast<int>(titles.size())) {
-        SDL_Log("RMEXE launcher exited without selecting a game (proceed=%d, pick_title=%d)", proceed ? 1 : 0, pick_title);
-        return 0;
-    }
-
-    const auto& chosen_title = titles[pick_title];
-    const auto& chosen_var = rmexe::variant_for_lang(chosen_title, pick_lang);
-    if (!chosen_var.compiled || !chosen_var.mod) {
-        SDL_Log("RMEXE selected variant not compiled (title=%s, lang=%d)", chosen_title.id, static_cast<int>(pick_lang));
-        return 1;
-    }
-
-    if (legacy_explicit_rom) {
-        if (!req_lang_raw.empty()) rmexe::set_cli_lang_mode(req_lang_raw);
-    } else if (pick_lang == rmexe::LauncherLang::Zh) {
-        rmexe::set_cli_lang_mode("zh");
-    } else if (pick_lang == rmexe::LauncherLang::Jp) {
-        rmexe::set_cli_lang_mode("orig");
-    }
-
-    std::string jar_path = rmexe::resolve_entry_path(chosen_var.jar_rel, search_dirs);
-    std::string sp_path = rmexe::resolve_entry_path(chosen_var.sp_rel, search_dirs);
-    std::string win_title = rmexe::title_for_lang(chosen_title, pick_lang);
-    SDL_Log("RMEXE launching %s lang=%d (jar=%s, sp=%s)", chosen_title.id, static_cast<int>(pick_lang), jar_path.c_str(), sp_path.c_str());
-
-    rmexe::DojaRuntime rt;
-    if (shared_win && shared_ren) {
-        rt.attach_external_sdl(shared_win, shared_ren);
-    }
-    if (!data_dir.empty()) rt.set_data_dir(data_dir);
-    if (!asset_dir.empty()) rt.set_asset_dir(asset_dir);
-    rt.set_touch_controls(touch_mode);
-    rt.set_headless(headless);
-    rt.set_render_fps(fps);
-    rt.set_fast_forward(fast_forward);
-    if (max_frames > 0) rt.set_max_frames(max_frames);
-    rt.set_game_module(chosen_var.mod);
-
-    if (!rt.init(jar_path, sp_path, "", scale, win_title)) {
-        SDL_Log("RMEXE DojaRuntime::init FAILED for %s", chosen_title.id);
-        return 1;
-    }
-
-    try {
-        chosen_var.mod->static_init(rt);
-        rmexe::Ref app = chosen_var.mod->create_app_main(rt);
-        chosen_var.mod->start_app(rt, app);
-    } catch (const rmexe::JavaException& ex) {
-        SDL_Log("RMEXE Uncaught JavaException ref=%d", ex.exc_ref);
-        std::cerr << "[Uncaught JavaException] ref=" << ex.exc_ref << "\n";
-        return 2;
-    } catch (const std::exception& ex) {
-        SDL_Log("RMEXE Fatal Error: %s", ex.what());
-        std::cerr << "[Fatal Error] " << ex.what() << "\n";
-        return 3;
+        if (!returned_to_launcher) {
+            break;
+        }
+        legacy_explicit_rom = false;
     }
     return 0;
 }

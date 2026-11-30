@@ -21,6 +21,7 @@ void set_cli_pvp_action(int mode, uint32_t room_id);
 
 // Configure localization overlay language ("auto", "zh", "orig") and/or explicit JSON file path
 void set_cli_lang_mode(const std::string& mode);
+void clear_cli_lang_mode();
 void set_cli_translation_path(const std::string& path);
 
 // Configure font rendering mode (-1 = unset, 0 = pixel, 1 = hd) and optional font file overrides

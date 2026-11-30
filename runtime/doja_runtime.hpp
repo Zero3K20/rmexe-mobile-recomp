@@ -39,6 +39,10 @@ struct JavaException : public std::exception {
     const char* what() const noexcept override { return "JavaException"; }
 };
 
+struct ReturnToLauncherException : public std::exception {
+    const char* what() const noexcept override { return "ReturnToLauncher"; }
+};
+
 enum class ObjKind : uint8_t {
     Null = 0,
     ClassInstance,
@@ -179,6 +183,7 @@ public:
 
     bool init(const std::string& jar_path, const std::string& sp_path, const std::string& jam_path, int scale = 3, const std::string& window_title = "");
     void shutdown();
+    void shutdown_keep_sdl();
     void save_sav_overlay_public() { save_sav_overlay(); }
 
     // Arena / Object allocation
@@ -246,6 +251,7 @@ public:
     }
     void set_config_path(const std::string& path);
     void set_touch_controls(bool enabled);
+    void set_collection_mode(bool enabled);
     void queue_game_touch_tap(int x, int y) {
         pending_tap_x_ = x;
         pending_tap_y_ = y;
@@ -408,6 +414,9 @@ private:
     int hd_scale_ = 3;
     bool headless_ = false;
     bool running_ = true;
+    bool shut_down_ = false;
+    bool in_modal_ = false;
+    int browser_launch_frame_ = -999;
     int frame_count_ = 0;
     int max_frames_ = 0;
     bool fast_forward_ = false;

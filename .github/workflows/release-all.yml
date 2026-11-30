@@ -68,7 +68,7 @@ jobs:
         run: |
           mkdir -p dist/rmexe-linux-x64/assets
           cp build/rmexe_server dist/rmexe-linux-x64/
-          for bin in rmexe_collection pon_jp_recomp pon_en_recomp lon_jp_recomp lon_en_recomp; do
+          for bin in rmexe_collection; do
             [ -x "build/$bin" ] && cp "build/$bin" dist/rmexe-linux-x64/
           done
           cp -r assets/fonts assets/soundfonts assets/translations dist/rmexe-linux-x64/assets/ 2>/dev/null || true
@@ -128,7 +128,7 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path dist/rmexe-win64/assets | Out-Null
-          foreach ($bin in @("rmexe_server.exe", "rmexe_collection.exe", "pon_jp_recomp.exe", "pon_en_recomp.exe", "lon_jp_recomp.exe", "lon_en_recomp.exe")) {
+          foreach ($bin in @("rmexe_server.exe", "rmexe_collection.exe")) {
             if (Test-Path "build/Release/$bin") { Copy-Item "build/Release/$bin" dist/rmexe-win64/ }
           }
           Copy-Item "third_party/SDL2-${{ env.SDL2_VERSION }}/lib/x64/SDL2.dll" dist/rmexe-win64/
@@ -177,7 +177,7 @@ jobs:
         run: |
           mkdir -p dist/rmexe-macos-arm64/assets
           cp build/rmexe_server dist/rmexe-macos-arm64/
-          for bin in rmexe_collection pon_jp_recomp pon_en_recomp lon_jp_recomp lon_en_recomp; do
+          for bin in rmexe_collection; do
             [ -x "build/$bin" ] && cp "build/$bin" dist/rmexe-macos-arm64/
           done
           cp -r assets/fonts assets/soundfonts assets/translations dist/rmexe-macos-arm64/assets/ 2>/dev/null || true

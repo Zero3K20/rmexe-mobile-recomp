@@ -94,13 +94,17 @@ cmake --build build -j$(nproc)
 
 ### Desktop (Windows / macOS / Linux)
 
-Launch `rmexe_collection` and either **drag & drop** your `.zip` / `.jar` / `.sp` files (or ROM folder) onto the launcher window, click **`IMPORT ROM`**, or manually place them under `assets/` next to the extracted binaries (matching the table above):
+Desktop releases ship the unified **`rmexe_collection`** launcher (plus `rmexe_server`) — the same all-in-one launcher used on mobile. On startup, it automatically scans for both original **JP** ROMs (`PoN_jp` / `LoN_jp`) and fan-translated **EN** ROMs (`PoN` / `LoN`), lets you switch between **`ZH` / `JP` / `EN`** (synchronizing both game and UI language), and supports **drag & drop** or **`IMPORT ROM`** for `.zip` / `.jar` / `.sp` files. From in-game **`F1`** settings, you can also select **Return to Launcher** at any time to switch games or ROM languages without restarting the app:
 
 ```bash
-# Unified PoN + LoN launcher (ZH / JP / EN)
+# Unified PoN + LoN Collection launcher (ZH / JP / EN)
 ./build/rmexe_collection --scale 3 --fps 60
 
-# Or launch an individual target directly
+# Direct launch shortcuts via rmexe_collection
+./build/rmexe_collection --game pon --lang en
+./build/rmexe_collection --game lon --lang zh
+
+# Individual per-ROM binaries are also built locally for development & QA testing
 ./build/pon_jp_recomp --scale 3 --fps 60
 ./build/pon_en_recomp --scale 3 --fps 60
 ./build/lon_jp_recomp --scale 3 --fps 60

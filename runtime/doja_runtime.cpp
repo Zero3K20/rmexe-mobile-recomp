@@ -1889,6 +1889,8 @@ struct MldAudioEngine {
         for (int i = 0; i < NUM_PORTS; ++i) {
             ports[i] = PortState{};
         }
+        sounds.clear();
+        mld_cache.clear();
     }
 
     static void SDLCALL sdl_audio_callback(void* userdata, Uint8* stream, int len) {
@@ -4402,6 +4404,8 @@ struct UiInputManager {
     static constexpr int VISIBLE_ROWS = 9;
 
     bool overlay_open = false;
+    bool collection_mode = false;
+    bool return_to_launcher_req = false;
     int overlay_page = 0; // 0 = Main/Keybindings, 1 = Assist/QoL Cheats, 2 = Save Management
     int overlay_sel_row = 0;
     int overlay_sel_col = 0; // 0 = Key1, 1 = Key2, 2 = Pad
@@ -4417,7 +4421,29 @@ struct UiInputManager {
     int current_total_rows() const {
         if (overlay_page == 1) return ASSIST_TOTAL_ROWS;
         if (overlay_page == 2) return SAVE_TOTAL_ROWS;
-        return TOTAL_ROWS;
+        return TOTAL_ROWS + (collection_mode ? 1 : 0);
+    }
+
+    void prepare_for_launcher_return() {
+        return_to_launcher_req = false;
+        overlay_open = false;
+        overlay_waiting_bind = false;
+        overlay_text_edit_mode = 0;
+        overlay_text_edit_buf.clear();
+        soft_label_left.clear();
+        soft_label_right.clear();
+        assist_hud = AssistHudStatus{};
+        toast_text.clear();
+        toast_frames = 0;
+        autosave_badge_until_ms = 0;
+        paused_duration_ms = 0;
+        turbo_bonus_ms = 0;
+        pvp_menu_choice = 0;
+        overlay_open_rooms.clear();
+        clear_held_states();
+        g_pvp.close_udp();
+        stop_probe_worker();
+        g_loc.unload();
     }
 
     struct ProbeRequest {
@@ -5390,7 +5416,10 @@ struct UiInputManager {
                     show_toast(tr("已恢复默认按键配置", "キー設定を初期化しました", "Controls reset to defaults"));
                 } else if (overlay_sel_row == BIND_END_ROW + 1) {
                     close_overlay();
-                } else if (overlay_sel_row == BIND_END_ROW + 2) {
+                } else if (collection_mode && overlay_sel_row == BIND_END_ROW + 2) {
+                    return_to_launcher_req = true;
+                    close_overlay();
+                } else if (overlay_sel_row == BIND_END_ROW + (collection_mode ? 3 : 2)) {
                     quit_game = true;
                     close_overlay();
                 }
@@ -5939,7 +5968,10 @@ struct UiInputManager {
             } else if (r == BIND_END_ROW + 1) {
                 std::string lbl = tr("[ 返回游戏 (Resume) ]", "[ ゲームに戻る (Resume) ]", "[ Resume Game ]");
                 ui_draw_text(lbl, 120 - measure_ui_text(lbl) / 2, ry + 12, is_sel ? 0xFF88FFAAu : 0xFFC8D8F8u);
-            } else if (r == BIND_END_ROW + 2) {
+            } else if (collection_mode && r == BIND_END_ROW + 2) {
+                std::string lbl = tr("[ 返回合集启动器 ]", "[ ランチャーに戻る ]", "[ Return to Launcher ]");
+                ui_draw_text(lbl, 120 - measure_ui_text(lbl) / 2, ry + 12, is_sel ? 0xFF74D8FFu : 0xFFC8D8F8u);
+            } else if (r == BIND_END_ROW + (collection_mode ? 3 : 2)) {
                 std::string lbl = tr("[ 保存进度并退出 ]", "[ セーブして終了 ]", "[ Save & Quit ]");
                 ui_draw_text(lbl, 120 - measure_ui_text(lbl) / 2, ry + 12, is_sel ? 0xFFFF8888u : 0xFFE8B8B8u);
             }
@@ -6826,6 +6858,11 @@ void set_cli_lang_mode(const std::string& mode) {
     g_ui.cli_lang_mode = UiInputManager::parse_lang_cfg(mode);
 }
 
+void clear_cli_lang_mode() {
+    g_ui.has_cli_lang_override = false;
+    g_ui.cli_lang_mode = loc::LangMode::Auto;
+}
+
 void set_cli_translation_path(const std::string& path) {
     g_ui.cli_translation_path = path;
 }
@@ -7139,6 +7176,10 @@ void DojaRuntime::set_touch_controls(bool enabled) {
     g_ui.touch.set_enabled(enabled);
 }
 
+void DojaRuntime::set_collection_mode(bool enabled) {
+    g_ui.collection_mode = enabled;
+}
+
 bool DojaRuntime::init(const std::string& jar_path, const std::string& sp_path, const std::string& /*jam_path*/, int scale, const std::string& window_title) {
 #if defined(__ANDROID__) || defined(__IPHONEOS__)
     g_ui.touch.set_enabled(true);
@@ -7330,6 +7371,11 @@ bool DojaRuntime::init(const std::string& jar_path, const std::string& sp_path, 
             SDL_Window* win = static_cast<SDL_Window*>(sdl_window_);
             if (win) {
                 SDL_SetWindowTitle(win, wtitle);
+#if !defined(__ANDROID__) && !defined(__IPHONEOS__)
+                if (!g_ui.is_fullscreen && !g_ui.touch.enabled()) {
+                    SDL_SetWindowSize(win, 240 * window_scale_, init_h * window_scale_);
+                }
+#endif
             } else {
 #if defined(__ANDROID__) || defined(__IPHONEOS__)
                 uint32_t win_flags = SDL_WINDOW_SHOWN | SDL_WINDOW_FULLSCREEN_DESKTOP | SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI;
@@ -7414,12 +7460,39 @@ bool DojaRuntime::init(const std::string& jar_path, const std::string& sp_path, 
     return true;
 }
 
-void DojaRuntime::shutdown() {
-    static bool s_shut_down = false;
-    if (!s_shut_down) {
-        s_shut_down = true;
+void DojaRuntime::shutdown_keep_sdl() {
+    if (!shut_down_) {
+        shut_down_ = true;
         if (sp_dirty_) save_sav_overlay();
     }
+    g_http_conns.clear();
+    g_interp.reset();
+    g_pvp.close_udp();
+    g_ui.stop_probe_worker();
+    g_ui.close_controllers();
+    g_audio.shutdown_sdl_audio();
+    if (sdl_texture_hd_) {
+        SDL_DestroyTexture(static_cast<SDL_Texture*>(sdl_texture_hd_));
+        sdl_texture_hd_ = nullptr;
+    }
+    if (sdl_texture_) {
+        SDL_DestroyTexture(static_cast<SDL_Texture*>(sdl_texture_));
+        sdl_texture_ = nullptr;
+    }
+    sdl_renderer_ = nullptr;
+    sdl_window_ = nullptr;
+    if (g_runtime == this) {
+        g_runtime = nullptr;
+    }
+}
+
+void DojaRuntime::shutdown() {
+    if (!shut_down_) {
+        shut_down_ = true;
+        if (sp_dirty_) save_sav_overlay();
+    }
+    g_http_conns.clear();
+    g_interp.reset();
     g_pvp.close_udp();
     g_ui.stop_probe_worker();
     g_ui.close_controllers();
@@ -7439,6 +7512,9 @@ void DojaRuntime::shutdown() {
     if (sdl_window_) {
         SDL_DestroyWindow(static_cast<SDL_Window*>(sdl_window_));
         sdl_window_ = nullptr;
+    }
+    if (g_runtime == this) {
+        g_runtime = nullptr;
     }
     if (SDL_WasInit(0) != 0) {
         SDL_Quit();
@@ -8108,7 +8184,14 @@ void DojaRuntime::poll_events() {
         }
     }
     if (!sdl_window_) return;
-    static bool in_modal = false;
+
+    auto trigger_return_to_launcher = [&]() {
+        g_ui.save_config();
+        save_sav_overlay();
+        g_ui.prepare_for_launcher_return();
+        shutdown_keep_sdl();
+        throw ReturnToLauncherException{};
+    };
 
     auto sync_action_edge = [&](int act_idx) {
         ActionBinding& ab = g_ui.binds[act_idx];
@@ -8156,8 +8239,8 @@ void DojaRuntime::poll_events() {
             g_ui.open_overlay(false);
             return false; // Did NOT block
         }
-        if (in_modal) return true;
-        in_modal = true;
+        if (in_modal_) return true;
+        in_modal_ = true;
         bool quit = g_ui.run_pause_config_modal(
             static_cast<SDL_Window*>(sdl_window_),
             static_cast<SDL_Renderer*>(sdl_renderer_),
@@ -8169,9 +8252,12 @@ void DojaRuntime::poll_events() {
             hd_scale_,
             window_scale_
         );
-        in_modal = false;
+        in_modal_ = false;
         if (quit) {
             clean_exit_runtime(*this, true, 0);
+        }
+        if (g_ui.return_to_launcher_req) {
+            trigger_return_to_launcher();
         }
         return true; // Blocked inside modal
     };
@@ -8194,6 +8280,9 @@ void DojaRuntime::poll_events() {
             keypad_state_ = 0;
             if (quit_req) {
                 clean_exit_runtime(*this, true, 0);
+            }
+            if (g_ui.return_to_launcher_req) {
+                trigger_return_to_launcher();
             }
             continue;
         }
@@ -8373,7 +8462,7 @@ void DojaRuntime::poll_events() {
                 g_ui.touch.set_buttons_hidden(true);
             }
             int btn = ev.cbutton.button;
-            if (pressed && btn == SDL_CONTROLLER_BUTTON_START && !in_modal) {
+            if (pressed && btn == SDL_CONTROLLER_BUTTON_START && !in_modal_) {
                 if (open_pause_or_overlay()) return;
                 continue;
             }
@@ -9071,15 +9160,14 @@ Slot DojaRuntime::invoke_external(const char* cls, const char* name, const char*
             get(arr).fields_i32[0] = alloc_raw_string(ver);
             return Slot(arr);
         }
-        static int s_browser_launch_frame = -999;
         if (m == "launch") {
-            s_browser_launch_frame = frame_count_;
+            browser_launch_frame_ = frame_count_;
             g_ui.show_toast(g_ui.tr("已模拟访问卡普空会员站点 (点数已自动补充)", "カプコン会員サイト模擬 (ポイント補充)", "Capcom Mobile site simulated (+pts)"), 120);
             return Slot(0);
         }
         if (m == "terminate") {
-            if (s_browser_launch_frame == frame_count_) {
-                s_browser_launch_frame = -999;
+            if (browser_launch_frame_ == frame_count_) {
+                browser_launch_frame_ = -999;
                 return Slot(0);
             }
             clean_exit_runtime(*this, false, 0);

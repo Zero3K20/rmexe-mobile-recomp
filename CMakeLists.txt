@@ -193,12 +193,7 @@ add_doja_recomp_target(
 endif() # NOT ANDROID AND NOT IOS
 
 # Unified All-in-One Collection target (Android libmain.so / iOS / Desktop launcher)
-if(ANDROID OR IOS)
-    set(RMEXE_COLLECTION_DEFAULT ON)
-else()
-    set(RMEXE_COLLECTION_DEFAULT OFF)
-endif()
-option(RMEXE_BUILD_COLLECTION "Build unified all-in-one PoN+LoN collection target" ${RMEXE_COLLECTION_DEFAULT})
+option(RMEXE_BUILD_COLLECTION "Build unified all-in-one PoN+LoN collection target" ON)
 
 if(RMEXE_BUILD_COLLECTION)
     set(COLLECTION_GEN_SRCS "")

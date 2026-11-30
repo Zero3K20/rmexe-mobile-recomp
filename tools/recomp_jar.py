@@ -1156,6 +1156,13 @@ def generate_cpp(jar_path: Path, out_cpp: Path, game_namespace: str = "") -> Non
             "void generated_static_init(DojaRuntime& rt) {",
         ]
     )
+    for sf_var in sorted(static_fields.values()):
+        lines.append(f"    {sf_var} = 0;")
+    if is_pvp:
+        pvp_ns = "pvp_pon" if is_pon_pvp else "pvp_lon"
+        lines.append("    g_assist_state = AssistLocalState{};")
+        lines.append("    g_autosave_state = AutosaveLocalState{};")
+        lines.append(f"    {pvp_ns}::g_pvp_eng = {pvp_ns}::PvpEngineState{{}};")
     for cls_name in sorted(classes.keys()):
         clinit_key = (cls_name, "<clinit>", "()V")
         if clinit_key in defined_methods:
