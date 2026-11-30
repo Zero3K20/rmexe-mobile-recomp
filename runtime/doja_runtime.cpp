@@ -6430,14 +6430,6 @@ bool DojaRuntime::init(const std::string& jar_path, const std::string& sp_path, 
     g_ui.data_dir = data_dir_;
     jar_path_ = resolve_runtime_path(jar_path, search_base);
     sp_path_ = resolve_runtime_path(sp_path, search_base);
-    if (!g_ui.custom_sav_path.empty()) {
-        sav_path_ = g_ui.custom_sav_path;
-    } else if (!data_dir_.empty()) {
-        std::filesystem::path sp_p(sp_path_);
-        sav_path_ = (std::filesystem::path(data_dir_) / (sp_p.filename().string() + ".sav")).string();
-    } else {
-        sav_path_ = sp_path_ + ".sav";
-    }
     if (g_ui.config_path == "controls.cfg") {
         if (!data_dir_.empty()) {
             g_ui.config_path = (std::filesystem::path(data_dir_) / "controls.cfg").string();
@@ -6504,6 +6496,34 @@ bool DojaRuntime::init(const std::string& jar_path, const std::string& sp_path, 
             sp_data_.data() + sp_header_offset_,
             sp_data_.size() - sp_header_offset_
         );
+    }
+
+    if (!g_ui.custom_sav_path.empty()) {
+        sav_path_ = g_ui.custom_sav_path;
+    } else if (!data_dir_.empty()) {
+        std::filesystem::path droot(data_dir_);
+        const char* base_game = is_lon ? "LoN" : "PoN";
+        const char* region_tag = is_en_rom ? "en" : "jp";
+        std::filesystem::path variant_sav = droot / (std::string(base_game) + "_" + region_tag + ".sp.sav");
+        std::filesystem::path other_sav = droot / (std::string(base_game) + "_" + (is_en_rom ? "jp" : "en") + ".sp.sav");
+        std::filesystem::path legacy_sav = droot / (std::string(base_game) + ".sp.sav");
+        std::error_code ec;
+        // One-time migration from legacy region-agnostic PoN.sp.sav / LoN.sp.sav to the variant slot
+        if (!std::filesystem::exists(variant_sav, ec) && !std::filesystem::exists(other_sav, ec) &&
+            std::filesystem::is_regular_file(legacy_sav, ec)) {
+            std::filesystem::copy_file(legacy_sav, variant_sav, std::filesystem::copy_options::overwrite_existing, ec);
+            if (!ec) {
+                std::filesystem::path legacy_auto = droot / (std::string(base_game) + ".sp.sav.autosave");
+                std::filesystem::path variant_auto = droot / (variant_sav.filename().string() + ".autosave");
+                if (std::filesystem::is_regular_file(legacy_auto, ec) && !std::filesystem::exists(variant_auto, ec)) {
+                    std::filesystem::copy_file(legacy_auto, variant_auto, std::filesystem::copy_options::overwrite_existing, ec);
+                }
+                std::filesystem::rename(legacy_sav, droot / (std::string(base_game) + ".sp.sav.migrated"), ec);
+            }
+        }
+        sav_path_ = variant_sav.string();
+    } else {
+        sav_path_ = sp_path_ + ".sav";
     }
 
     load_sav_overlay();

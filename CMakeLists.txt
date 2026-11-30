@@ -108,6 +108,21 @@ if(WIN32)
     target_link_libraries(test_nettai_guard PRIVATE advapi32)
 endif()
 
+# Unit test for ROM classifier & importer (rom_importer.hpp)
+add_executable(test_rom_importer
+    tests/test_rom_importer.cpp
+)
+target_include_directories(test_rom_importer PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/runtime
+    ${RMEXE_ZLIB_INCLUDE_DIRS}
+)
+if(MSVC)
+    target_compile_options(test_rom_importer PRIVATE /O2 /W3 /utf-8)
+else()
+    target_compile_options(test_rom_importer PRIVATE -O2 -Wall -Wextra)
+endif()
+target_link_libraries(test_rom_importer PRIVATE ${RMEXE_ZLIB_LIBS})
+
 # Helper macro to register a static recompilation target if its user-supplied JAR is present
 macro(add_doja_recomp_target TARGET_NAME JAR_REL_PATH SP_REL_PATH WIN_TITLE)
     set(JAR_ABS_PATH "${CMAKE_CURRENT_SOURCE_DIR}/${JAR_REL_PATH}")
@@ -226,10 +241,13 @@ if(RMEXE_BUILD_COLLECTION)
             target_link_libraries(main PRIVATE doja_runtime log android)
             message(STATUS "Enabled Android unified collection library: libmain.so (${COLLECTION_DEFS})")
         elseif(IOS)
+            enable_language(OBJCXX)
             add_executable(RMEXECollection MACOSX_BUNDLE
                 ${COLLECTION_GEN_SRCS}
                 runtime/collection_main.cpp
+                ios/ios_rom_picker.mm
             )
+            set_source_files_properties(ios/ios_rom_picker.mm PROPERTIES COMPILE_FLAGS "-fobjc-arc")
             target_compile_definitions(RMEXECollection PRIVATE ${COLLECTION_DEFS})
             set_target_properties(RMEXECollection PROPERTIES
                 MACOSX_BUNDLE_INFO_PLIST "${CMAKE_CURRENT_SOURCE_DIR}/ios/Info.plist"
@@ -254,6 +272,7 @@ if(RMEXE_BUILD_COLLECTION)
                 "-framework OpenGLES"
                 "-framework QuartzCore"
                 "-framework UIKit"
+                "-weak_framework UniformTypeIdentifiers"
             )
             message(STATUS "Enabled iOS unified collection bundle: RMEXECollection.app (${COLLECTION_DEFS})")
         else()
@@ -263,6 +282,9 @@ if(RMEXE_BUILD_COLLECTION)
             )
             target_compile_definitions(rmexe_collection PRIVATE ${COLLECTION_DEFS})
             target_link_libraries(rmexe_collection PRIVATE doja_runtime)
+            if(WIN32)
+                target_link_libraries(rmexe_collection PRIVATE comdlg32)
+            endif()
             message(STATUS "Enabled unified collection target: rmexe_collection (${COLLECTION_DEFS})")
         endif()
     else()
