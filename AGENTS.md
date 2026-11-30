@@ -36,3 +36,16 @@ python3 tools/gate.py --quick
    - 非琐碎提交（feat / fix / refactor）须在 commit body 中记录实际执行过的构建与测试命令及结果（例如 `Verified: python3 tools/gate.py` 或具体 `--pvp-self-test` / `--dump-ppm` 验证范围），禁止只写空 body 或口头声称已测。
 3. **经验沉淀**：
    - 踩坑与返工教训记录至 `LESSONS.md`，遵循 3-day 晋升规则。
+
+## 4. 逆向知识库协同（`rockmanexe-reverse`）
+
+PoN / LoN 的 DoJa 字节码、ScratchPad (`.sp`) 结构、MFi/MLD 音频格式、Capcom i-mode 协议与战斗机制逆向成果统一沉淀在共享仓库 `https://github.com/masuexe/rockmanexe-reverse`（本地目录：`/home/harp/projects/rockmanexe-reverse`，全局 Skill：`rockmanexe-reverse`）。
+
+1. **先查库再分析**：
+   - 涉及排查 PoN / LoN 原版字节码逻辑、字段偏移、ScratchPad 表项、MFi3 音频或 Capcom HTTP 协议前，先同步 `/home/harp/projects/rockmanexe-reverse`（`git pull --ff-only || true`）并检索：
+     ```bash
+     python3 /home/harp/projects/rockmanexe-reverse/scripts/rom_re.py lookup lon <关键词>
+     ```
+   - 重点核查 `docs/mobile/`（`INDEX.md`、`formats-and-protocol.md`、`pon-vs-lon-bytecode.md`、`surveys/`、`symbols/`）；已有已验证记录的直接复用，避免重复反编译分析。
+2. **新发现回写推送**：
+   - 完成新的字节码/协议/数据格式逆向后，将结构化结论补充到 `/home/harp/projects/rockmanexe-reverse/docs/mobile/`（注意该仓库为**公开仓库**，严禁提交 `.jar`/`.sp`/`.jam`/`.mld`/`.sav`、汉化文本或本机 `/home/...` 绝对路径），提交并 `git push origin main`。
