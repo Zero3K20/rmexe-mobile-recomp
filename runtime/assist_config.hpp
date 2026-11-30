@@ -1,5 +1,7 @@
 #pragma once
 
+#include "ui_lang.hpp"
+
 #include <algorithm>
 #include <cstdint>
 #include <string>
@@ -95,9 +97,9 @@ struct AssistConfig {
         return buster_active || dmg_reduce_active;
     }
 
-    std::string build_hud_summary(bool hold_key_down, bool en_native_bas_max) const {
+    std::string build_hud_summary(bool hold_key_down, bool en_native_bas_max, UiLang lang = UiLang::Zh) const {
         if (!is_effective_on(hold_key_down)) {
-            if (en_native_bas_max) return "原版百倍炮";
+            if (en_native_bas_max) return ui_tr(lang, "原版百倍炮", "標準バスターMAX", "BusterMAX");
             return "";
         }
         std::string s;
@@ -106,29 +108,31 @@ struct AssistConfig {
             s += tag;
         };
         if (buster_mult > 1) {
-            append_tag("炮x" + std::to_string(buster_mult));
+            append_tag(std::string(ui_tr(lang, "炮x", "砲x", "Bstr x")) + std::to_string(buster_mult));
         } else if (en_native_bas_max) {
-            append_tag("原版百倍炮");
+            append_tag(ui_tr(lang, "原版百倍炮", "標準バスターMAX", "BusterMAX"));
         }
         if (damage_taken_pct != 100) {
-            append_tag(damage_taken_pct == 0 ? "无伤" : ("伤" + std::to_string(damage_taken_pct) + "%"));
+            append_tag(damage_taken_pct == 0
+                ? std::string(ui_tr(lang, "无伤", "無敵", "NoDmg"))
+                : (std::string(ui_tr(lang, "伤", "被", "Dmg")) + std::to_string(damage_taken_pct) + "%"));
         }
         if (wild_boss_only) {
-            append_tag("Boss潜行");
+            append_tag(ui_tr(lang, "Boss潜行", "ボス限定", "BossOnly"));
         } else if (encounter_rate_pct != 100) {
-            if (encounter_rate_pct == 0) append_tag("不遇敌");
-            else if (encounter_rate_pct >= 10000) append_tag("步步遇敌");
-            else append_tag("遇" + std::to_string(encounter_rate_pct) + "%");
+            if (encounter_rate_pct == 0) append_tag(ui_tr(lang, "不遇敌", "遭遇0", "NoEnc"));
+            else if (encounter_rate_pct >= 10000) append_tag(ui_tr(lang, "步步遇敌", "毎回遭遇", "MaxEnc"));
+            else append_tag(std::string(ui_tr(lang, "遇", "敵", "Enc")) + std::to_string(encounter_rate_pct) + "%");
         }
-        if (show_ex_boss == 2) append_tag("EX解锁");
+        if (show_ex_boss == 2) append_tag(ui_tr(lang, "EX解锁", "EX解放", "EXOpen"));
         if (ex_boss_tier >= 0) append_tag("V" + std::to_string(ex_boss_tier + 1));
-        if (zenny_rate_pct != 100) append_tag("钱" + std::to_string(zenny_rate_pct) + "%");
-        if (run_speed_pct != 100) append_tag("速" + std::to_string(run_speed_pct) + "%");
-        if (auto_full_hp) append_tag("战后满血");
-        if (always_escape) append_tag("必逃");
-        if (custom_gauge_pct != 100) append_tag("槽" + std::to_string(custom_gauge_pct) + "%");
-        if (drop_rank_mode == 1) append_tag("必掉");
-        else if (drop_rank_mode == 2) append_tag("S必掉");
+        if (zenny_rate_pct != 100) append_tag(std::string(ui_tr(lang, "钱", "Z", "Z")) + std::to_string(zenny_rate_pct) + "%");
+        if (run_speed_pct != 100) append_tag(std::string(ui_tr(lang, "速", "速", "Spd")) + std::to_string(run_speed_pct) + "%");
+        if (auto_full_hp) append_tag(ui_tr(lang, "战后满血", "全回復", "FullHP"));
+        if (always_escape) append_tag(ui_tr(lang, "必逃", "必逃", "Run100%"));
+        if (custom_gauge_pct != 100) append_tag(std::string(ui_tr(lang, "槽", "槽", "Cust")) + std::to_string(custom_gauge_pct) + "%");
+        if (drop_rank_mode == 1) append_tag(ui_tr(lang, "必掉", "必ドロ", "Drop"));
+        else if (drop_rank_mode == 2) append_tag(ui_tr(lang, "S必掉", "S必ドロ", "S+Drop"));
         return s;
     }
 };

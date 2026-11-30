@@ -4113,11 +4113,11 @@ static void render_custom_screen_top_hud(DojaRuntime& rt) {
         rt.fb_draw_border(4, 4, 114, 32, ft_bcol);
         std::string ft_hdr = "FINAL TURN!";
         rt.fb_draw_text(ft_hdr, 61 - rt.fb_measure_text(ft_hdr) / 2, 16, 0xFFFFE866u);
-        std::string t_str = "选牌 " + std::to_string(secs_left) + "s (10s)";
+        std::string t_str = std::string(ui_tr(rt.ui_lang(), "选牌 ", "選択 ", "Pick ")) + std::to_string(secs_left) + "s (10s)";
         rt.fb_draw_text(t_str, 61 - rt.fb_measure_text(t_str) / 2, 31,
                         (secs_left <= 5) ? 0xFFFF6868u : 0xFFFFB8C8u);
     } else {
-        std::string t_str = "选牌 " + std::to_string(secs_left) + "s";
+        std::string t_str = std::string(ui_tr(rt.ui_lang(), "选牌 ", "選択 ", "Pick ")) + std::to_string(secs_left) + "s";
         rt.fb_fill_rect_alpha(4, 10, 62, 20, 0xCC101830u);
         rt.fb_draw_border(4, 10, 62, 20, 0xFF5898FFu);
         rt.fb_draw_text(t_str, 10, 24, (secs_left <= 5) ? 0xFFFF6868u : 0xFFFFE066u);
@@ -7813,7 +7813,7 @@ static bool pvp_lon_tick_override_impl(DojaRuntime& rt, Ref cp) {
             net.close_udp();
             eng.phase = Phase::IDLE;
             rt.reset_interpolator();
-            rt.show_ui_toast("房间已超时或对手已离开", 150);
+            rt.show_ui_toast(ui_tr(rt.ui_lang(), "房间已超时或对手已离开", "部屋タイムアウト/相手退出", "Room timed out or peer left"), 150);
             return false;
         }
 
@@ -7849,7 +7849,7 @@ static bool pvp_lon_tick_override_impl(DojaRuntime& rt, Ref cp) {
     // Check unexpected peer disconnect during active match
     if (net.active() && net.peer_disconnected() && eng.phase != Phase::RESULT) {
         adjudicate_peer_disconnect_win(rt);
-        rt.show_ui_toast("对手连接已断开，判定获胜!", 150);
+        rt.show_ui_toast(ui_tr(rt.ui_lang(), "对手连接已断开，判定获胜!", "相手切断のため勝利!", "Opponent disconnected - You Win!"), 150);
         return true;
     }
 
@@ -7869,7 +7869,7 @@ static bool pvp_lon_tick_override_impl(DojaRuntime& rt, Ref cp) {
         if (!(net.has_remote_build() && net.local_build_acked()) && eng.phase_timer > 16 * 15) {
             adjudicate_peer_disconnect_win(rt);
             net.close_udp();
-            rt.show_ui_toast("对手连接超时，判定获胜!", 150);
+            rt.show_ui_toast(ui_tr(rt.ui_lang(), "对手连接超时，判定获胜!", "相手タイムアウトで勝利!", "Opponent timed out - You Win!"), 150);
         } else {
             render_connecting_screen(rt, net.room_id(), net.opponent_name(), net.is_triple_battle());
 
@@ -7879,7 +7879,7 @@ static bool pvp_lon_tick_override_impl(DojaRuntime& rt, Ref cp) {
                 eng.builds[1 - loc_i] = sanitize_lon_build(rt, net.remote_build());
 
                 if (net.is_host() && net.preferred_format() == pvp::PVP_FORMAT_TRIPLE && !net.peer_supports_bo3()) {
-                    rt.show_ui_toast("对手版本较旧，已自动切换为一回战", 150);
+                    rt.show_ui_toast(ui_tr(rt.ui_lang(), "对手版本较旧，已自动切换为一回战", "相手が旧版のため1戦に切替", "Peer older version - switched to Single"), 150);
                 }
                 reset_bo3_series_state(eng, net.rng_seed(), net.is_triple_battle());
 
@@ -8147,7 +8147,7 @@ static bool pvp_lon_tick_override_impl(DojaRuntime& rt, Ref cp) {
                 if (eng.combat_stall_frames >= kStallTimeoutTicks) {
                     adjudicate_peer_disconnect_win(rt);
                     net.close_udp();
-                    rt.show_ui_toast("对战同步超时，判定获胜!", 150);
+                    rt.show_ui_toast(ui_tr(rt.ui_lang(), "对战同步超时，判定获胜!", "同期タイムアウトで勝利!", "Sync timed out - You Win!"), 150);
                     render_pvp_combat_frame(rt, cp);
                     return true;
                 }
@@ -8193,7 +8193,7 @@ static bool pvp_lon_tick_override_impl(DojaRuntime& rt, Ref cp) {
             if (eng.combat_stall_frames >= kStallTimeoutTicks) {
                 adjudicate_peer_disconnect_win(rt);
                 net.close_udp();
-                rt.show_ui_toast("对战同步超时，判定获胜!", 150);
+                rt.show_ui_toast(ui_tr(rt.ui_lang(), "对战同步超时，判定获胜!", "同期タイムアウトで勝利!", "Sync timed out - You Win!"), 150);
                 render_pvp_combat_frame(rt, cp);
                 return true;
             }
@@ -8253,7 +8253,7 @@ static bool pvp_lon_tick_override_impl(DojaRuntime& rt, Ref cp) {
         net.poll_udp();
         if (net.peer_disconnected()) {
             adjudicate_peer_disconnect_win(rt);
-            rt.show_ui_toast("对手连接已断开，判定获胜!", 150);
+            rt.show_ui_toast(ui_tr(rt.ui_lang(), "对手连接已断开，判定获胜!", "相手切断のため勝利!", "Opponent disconnected - You Win!"), 150);
             render_pvp_combat_frame(rt, cp);
             return true;
         }
@@ -8291,7 +8291,7 @@ static bool pvp_lon_tick_override_impl(DojaRuntime& rt, Ref cp) {
         net.poll_udp();
         if (net.peer_disconnected()) {
             adjudicate_peer_disconnect_win(rt);
-            rt.show_ui_toast("对手连接已断开，判定获胜!", 150);
+            rt.show_ui_toast(ui_tr(rt.ui_lang(), "对手连接已断开，判定获胜!", "相手切断のため勝利!", "Opponent disconnected - You Win!"), 150);
             render_pvp_combat_frame(rt, cp);
             return true;
         }

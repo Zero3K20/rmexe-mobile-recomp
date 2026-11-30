@@ -243,7 +243,7 @@ inline void render_round_banner_overlay(DojaRuntime& rt,
         rt.fb_draw_border(28, by, 184, bh, 0xFFFF5868u);
         if (idx >= 2 && idx <= 12 && bh >= 22) {
             std::string line1 = "FINAL TURN!";
-            std::string line2 = "最终回合 · 限时 10 秒!";
+            std::string line2 = ui_tr(rt.ui_lang(), "最终回合 · 限时 10 秒!", "最終ターン · 制限10秒!", "Final Turn - 10s Limit!");
             rt.fb_draw_text(line1, 120 - rt.fb_measure_text(line1) / 2, by + 16, 0xFFFFE866u);
             rt.fb_draw_text(line2, 120 - rt.fb_measure_text(line2) / 2, by + 33, 0xFFFFA8B0u);
         }

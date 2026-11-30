@@ -538,7 +538,7 @@ inline void verify_confirmed_state_hashes(DojaRuntime& rt,
                                  static_cast<unsigned>(rnd), check_t,
                                  static_cast<unsigned>(rbs.pre_hash),
                                  static_cast<unsigned>(peer_h));
-                    rt.show_ui_toast("警告: 检测到对战状态不同步!", 150);
+                    rt.show_ui_toast(ui_tr(rt.ui_lang(), "警告: 检测到对战状态不同步!", "警告: 対戦同期ズレ検出!", "Warn: PvP desync detected!"), 150);
                 }
             }
         }
@@ -567,35 +567,37 @@ inline void render_connecting_screen(DojaRuntime& rt,
                                      uint32_t room_id,
                                      const std::string& opp_name,
                                      bool is_triple_battle) {
+    const UiLang lang = rt.ui_lang();
     rt.fb_fill_rect_alpha(0, 0, 240, 240, 0xFF0A1428u);
     rt.fb_fill_rect_alpha(16, 68, 208, 104, 0xF0142448u);
     rt.fb_draw_border(16, 68, 208, 104, 0xFF5898FFu);
-    std::string t1 = "NETBATTLE 联机对战准备中";
+    std::string t1 = ui_tr(lang, "NETBATTLE 联机对战准备中", "NETBATTLE 通信対戦準備中", "NETBATTLE CONNECTING");
     if (is_triple_battle) {
-        t1 += " [三回战]";
+        t1 += ui_tr(lang, " [三回战]", " [BO3]", " [BO3]");
     }
-    std::string t2 = "房间 #" + std::to_string(room_id) + "  VS  " + opp_name;
-    std::string t3 = "正在同步双方存档牌组与领航员改造...";
+    std::string t2 = std::string(ui_tr(lang, "房间 #", "部屋 #", "Room #")) + std::to_string(room_id) + "  VS  " + opp_name;
+    std::string t3 = ui_tr(lang, "正在同步双方存档牌组与领航员改造...", "フォルダとナビ設定を同期中...", "Syncing folders & Navi stats...");
     rt.fb_draw_text(t1, 120 - rt.fb_measure_text(t1) / 2, 94, 0xFFFFE066u);
     rt.fb_draw_text(t2, 120 - rt.fb_measure_text(t2) / 2, 122, 0xFFFFFFFFu);
     rt.fb_draw_text(t3, 120 - rt.fb_measure_text(t3) / 2, 148, 0xFF88CCFFu);
 }
 
 inline void render_waiting_custom_banner(DojaRuntime& rt, bool is_final_turn) {
+    const UiLang lang = rt.ui_lang();
     if (is_final_turn) {
         rt.fb_fill_rect_alpha(44, 78, 152, 20, 0xEE2C0C18u);
         rt.fb_draw_border(44, 78, 152, 20, 0xFFFF5868u);
-        std::string ft_wait = "FINAL TURN · 最终回合";
+        std::string ft_wait = ui_tr(lang, "FINAL TURN · 最终回合", "FINAL TURN · 最終ターン", "FINAL TURN");
         rt.fb_draw_text(ft_wait, 120 - rt.fb_measure_text(ft_wait) / 2, 92, 0xFFFFE866u);
     }
     rt.fb_fill_rect_alpha(28, 102, 184, 36, 0xE6101C38u);
     rt.fb_draw_border(28, 102, 184, 36, 0xFF68A8FFu);
-    std::string wait_msg = "等待对手选牌确认...";
+    std::string wait_msg = ui_tr(lang, "等待对手选牌确认...", "相手のチップ選択を待機中...", "Waiting for opponent...");
     rt.fb_draw_text(wait_msg, 120 - rt.fb_measure_text(wait_msg) / 2, 125, 0xFFFFE878u);
 }
 
 inline void render_sync_stall_banner(DojaRuntime& rt) {
-    std::string sync_txt = "网络同步中...";
+    std::string sync_txt = ui_tr(rt.ui_lang(), "网络同步中...", "同期中...", "Syncing...");
     rt.fb_fill_rect_alpha(72, 108, 96, 22, 0xD8101830u);
     rt.fb_draw_border(72, 108, 96, 22, 0xFFFFB84Cu);
     rt.fb_draw_text(sync_txt, 120 - rt.fb_measure_text(sync_txt) / 2, 123, 0xFFFFE088u);
@@ -652,22 +654,26 @@ inline void render_judge_overlay(DojaRuntime& rt,
                                  bool is_draw,
                                  bool is_win,
                                  int judge_ticks) {
+    const UiLang lang = rt.ui_lang();
     rt.fb_fill_rect_alpha(16, 68, 208, 92, 0xF00E1830u);
     rt.fb_draw_border(16, 68, 208, 92, 0xFFFFD84Cu);
 
-    std::string title = "TIME UP! 伤害判定 (JUDGE)";
+    std::string title = ui_tr(lang, "TIME UP! 伤害判定 (JUDGE)", "TIME UP! ダメージ判定", "TIME UP! DAMAGE JUDGE");
     rt.fb_draw_text(title, 120 - rt.fb_measure_text(title) / 2, 88, 0xFFFFE866u);
 
-    std::string loc_line = loc_name + " 有效伤害: " + std::to_string(loc_dmg);
-    std::string opp_line = opp_name + " 有效伤害: " + std::to_string(opp_dmg);
+    std::string dmg_lbl = ui_tr(lang, " 有效伤害: ", " 与ダメージ: ", " Damage: ");
+    std::string loc_line = loc_name + dmg_lbl + std::to_string(loc_dmg);
+    std::string opp_line = opp_name + dmg_lbl + std::to_string(opp_dmg);
     rt.fb_draw_text(loc_line, 26, 110, 0xFF88CCFFu);
     rt.fb_draw_text(opp_line, 26, 128, 0xFFFF98A8u);
 
     if (judge_ticks >= 12) {
         uint32_t vcol = is_draw ? 0xFFFFD866u : (is_win ? 0xFF58FF98u : 0xFFFF6070u);
         std::string verdict = is_draw
-            ? "判定结果: 平局 (DRAW)"
-            : (is_win ? "判定结果: 己方胜利!" : "判定结果: 对手胜利...");
+            ? ui_tr(lang, "判定结果: 平局 (DRAW)", "判定結果: 引き分け (DRAW)", "RESULT: DRAW")
+            : (is_win
+                ? ui_tr(lang, "判定结果: 己方胜利!", "判定結果: WIN!", "RESULT: YOU WIN!")
+                : ui_tr(lang, "判定结果: 对手胜利...", "判定結果: LOSE...", "RESULT: YOU LOSE..."));
         rt.fb_draw_text(verdict, 120 - rt.fb_measure_text(verdict) / 2, 150, vcol);
     }
 }
@@ -678,11 +684,14 @@ inline void render_round_result_overlay(DojaRuntime& rt,
                                         int local_idx,
                                         uint8_t loc_wins,
                                         uint8_t opp_wins) {
+    const UiLang lang = rt.ui_lang();
     uint32_t hdr_col = (game_win == -1) ? 0xFFFFD866u : ((game_win == local_idx) ? 0xFF58FF98u : 0xFFFF6070u);
     std::string line1 = "GAME " + std::to_string(bo3_game_index + 1) +
         (game_win == -1 ? " - DRAW!" : (game_win == local_idx ? " - WIN!" : " - LOSE"));
-    std::string line2 = "当前比分: " + std::to_string(loc_wins) + " - " + std::to_string(opp_wins);
-    std::string line3 = "即将进入第 " + std::to_string(bo3_game_index + 2) + " 局...";
+    std::string line2 = std::string(ui_tr(lang, "当前比分: ", "現在スコア: ", "Score: ")) + std::to_string(loc_wins) + " - " + std::to_string(opp_wins);
+    std::string line3 = (lang == UiLang::En)
+        ? ("Next: Game " + std::to_string(bo3_game_index + 2) + "...")
+        : (std::string(lang == UiLang::Jp ? "次は第 " : "即将进入第 ") + std::to_string(bo3_game_index + 2) + (lang == UiLang::Jp ? " 戦..." : " 局..."));
 
     rt.fb_fill_rect_alpha(18, 74, 204, 76, 0xEE0E1830u);
     rt.fb_draw_border(18, 74, 204, 76, 0xFF58B8FFu);
@@ -698,12 +707,19 @@ inline void render_match_result_overlay(DojaRuntime& rt,
                                         bool is_triple_battle,
                                         uint8_t loc_wins,
                                         uint8_t opp_wins) {
+    const UiLang lang = rt.ui_lang();
     uint32_t border_col = is_draw ? 0xFFFFD866u : (is_win ? 0xFF58FF98u : 0xFFFF6070u);
-    std::string headline = is_draw ? "DRAW GAME - 平局!" : (is_win ? "YOU WIN!! 对战胜利!" : "YOU LOSE... 对战落败");
-    std::string subline = "按 决定键 返回游戏 (" + std::to_string(std::max(0, (kResultAutoExitTicks - result_ticks) / 16)) + "s)";
+    std::string headline = is_draw
+        ? ui_tr(lang, "DRAW GAME - 平局!", "DRAW GAME - 引き分け!", "DRAW GAME!")
+        : (is_win
+            ? ui_tr(lang, "YOU WIN!! 对战胜利!", "YOU WIN!! 勝利!", "YOU WIN!!")
+            : ui_tr(lang, "YOU LOSE... 对战落败", "YOU LOSE... 敗北", "YOU LOSE..."));
+    std::string subline = std::string(ui_tr(lang, "按 决定键 返回游戏 (", "決定キーで戻る (", "Press A/OK to return (")) +
+                          std::to_string(std::max(0, (kResultAutoExitTicks - result_ticks) / 16)) + "s)";
 
     if (is_triple_battle) {
-        std::string series_line = "三回战总比分 " + std::to_string(loc_wins) + " - " + std::to_string(opp_wins);
+        std::string series_line = std::string(ui_tr(lang, "三回战总比分 ", "トリプル結果 ", "Series Score ")) +
+                                  std::to_string(loc_wins) + " - " + std::to_string(opp_wins);
         rt.fb_fill_rect_alpha(20, 82, 200, 66, 0xEE0C162Cu);
         rt.fb_draw_border(20, 82, 200, 66, border_col);
         rt.fb_draw_text(headline, 120 - rt.fb_measure_text(headline) / 2, 104, border_col);

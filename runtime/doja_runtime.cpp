@@ -121,40 +121,40 @@ inline bool looks_like_pixel_font_path(const std::string& path) {
            fn == "msgothic.ttc" || fn == "simsun.ttc" || fn == "mingliu.ttc";
 }
 
-inline std::string friendly_font_display_name(const std::string& path_or_name) {
+inline std::string friendly_font_display_name(const std::string& path_or_name, UiLang lang = UiLang::Zh) {
     std::filesystem::path p(path_or_name);
     std::string fn = to_lower_ascii(p.filename().string());
     if (fn.find("notosanssc") != std::string::npos || fn.find("noto_sans_sc") != std::string::npos ||
         fn.find("sourcehansans") != std::string::npos) {
-        return "思源黑体";
+        return ui_tr(lang, "思源黑体", "源ノ角ゴシック", "Noto Sans");
     }
-    if (fn.find("sarasa") != std::string::npos) return "更纱黑体";
-    if (fn.find("chillduan") != std::string::npos) return "寒蝉端黑体";
+    if (fn.find("sarasa") != std::string::npos) return ui_tr(lang, "更纱黑体", "更紗ゴシック", "Sarasa Gothic");
+    if (fn.find("chillduan") != std::string::npos) return ui_tr(lang, "寒蝉端黑体", "ChillDuan", "ChillDuan");
     if (fn.find("wqy-microhei") != std::string::npos || fn.find("wqymicrohei") != std::string::npos) {
-        return "文泉驿微米黑";
+        return ui_tr(lang, "文泉驿微米黑", "WQY微米黒", "WQY MicroHei");
     }
     if (fn.find("wqy-zenhei") != std::string::npos || fn.find("wqyzenhei") != std::string::npos) {
-        return "文泉驿正黑";
+        return ui_tr(lang, "文泉驿正黑", "WQY正黒", "WQY ZenHei");
     }
     if (fn.find("fusion-pixel") != std::string::npos || fn.find("fusion_pixel") != std::string::npos) {
-        return "缝合像素";
+        return ui_tr(lang, "缝合像素", "FusionPixel", "Fusion Pixel");
     }
-    if (fn.find("zpix") != std::string::npos) return "Zpix像素";
+    if (fn.find("zpix") != std::string::npos) return ui_tr(lang, "Zpix像素", "Zpix", "Zpix Pixel");
     if (fn.find("cubic_11") != std::string::npos || fn.find("cubic-11") != std::string::npos ||
         fn.find("cubic11") != std::string::npos) {
-        return "俐方体11号";
+        return ui_tr(lang, "俐方体11号", "Cubic 11", "Cubic 11");
     }
-    if (fn.find("unifont") != std::string::npos) return "Unifont点阵";
+    if (fn.find("unifont") != std::string::npos) return ui_tr(lang, "Unifont点阵", "Unifont", "Unifont");
     if (fn.find("msgothic") != std::string::npos) return "MS Gothic";
-    if (fn.find("simsun") != std::string::npos) return "宋体(点阵)";
-    if (fn.find("mingliu") != std::string::npos) return "细明体(点阵)";
-    if (fn.find("msyh") != std::string::npos) return "微软雅黑";
+    if (fn.find("simsun") != std::string::npos) return ui_tr(lang, "宋体(点阵)", "SimSun", "SimSun");
+    if (fn.find("mingliu") != std::string::npos) return ui_tr(lang, "细明体(点阵)", "MingLiU", "MingLiU");
+    if (fn.find("msyh") != std::string::npos) return ui_tr(lang, "微软雅黑", "MS YaHei", "MS YaHei");
     if (fn.find("notosanscjk") != std::string::npos) return "Noto CJK";
 
     std::string stem = p.stem().string();
     if (stem.empty()) stem = p.filename().string();
     if (stem.size() > 14) stem = stem.substr(0, 12) + "..";
-    return stem.empty() ? "默认字体" : stem;
+    return stem.empty() ? ui_tr_s(lang, "默认字体", "デフォルト", "Default Font") : stem;
 }
 
 // Premultiplied ARGB8888 Porter-Duff OVER compositing helpers for decoupled text overlays
@@ -351,13 +351,18 @@ struct StbFontEngine {
         return 0;
     }
 
-    std::string current_font_display_name(bool hd) const {
+    std::string current_font_display_name(bool hd, UiLang lang = UiLang::Zh) const {
         const auto& faces = hd ? hd_faces : pixel_faces;
         size_t active = hd ? active_hd_idx : active_pixel_idx;
-        if (active < faces.size() && !faces[active].display_name.empty()) {
-            return faces[active].display_name;
+        if (active < faces.size()) {
+            if (!faces[active].file_name.empty()) {
+                return friendly_font_display_name(faces[active].file_name, lang);
+            }
+            if (!faces[active].display_name.empty()) {
+                return faces[active].display_name;
+            }
         }
-        return "默认";
+        return ui_tr(lang, "默认", "標準", "Default");
     }
 
     std::string current_font_filename(bool hd) const {
@@ -3144,9 +3149,15 @@ static constexpr int PAD_BTN_RT = 101;
 struct ActionBinding {
     const char* cfg_id;
     const char* label_zh;
+    const char* label_jp;
+    const char* label_en;
     int doja_key; // -1 for emulator-only action (e.g. ACT_TURBO)
     SDL_Keycode keys[2];
     int pad_btn;  // SDL_GameControllerButton (-1 == unbound)
+
+    const char* label(UiLang lang) const {
+        return ui_tr(lang, label_zh, label_jp, label_en);
+    }
 
     // Live physical state tracking
     bool key_down[2] = {false, false};
@@ -3379,19 +3390,30 @@ struct UiInputManager {
         reset_defaults();
     }
 
+    UiLang effective_ui_lang() const {
+        if (is_en_rom) return UiLang::En;
+        if (lang_mode == loc::LangMode::Zh) return UiLang::Zh;
+        if (lang_mode == loc::LangMode::Orig) return UiLang::Jp;
+        return g_loc.is_enabled() ? UiLang::Zh : UiLang::Jp;
+    }
+
+    const char* tr(const char* zh, const char* jp, const char* en) const {
+        return ui_tr(effective_ui_lang(), zh, jp, en);
+    }
+
     void reset_defaults() {
-        binds[ACT_UP]     = {"up",     "上移",     0x11, {SDLK_UP,    SDLK_w},        SDL_CONTROLLER_BUTTON_DPAD_UP};
-        binds[ACT_DOWN]   = {"down",   "下移",     0x13, {SDLK_DOWN,  SDLK_s},        SDL_CONTROLLER_BUTTON_DPAD_DOWN};
-        binds[ACT_LEFT]   = {"left",   "左移",     0x10, {SDLK_LEFT,  SDLK_a},        SDL_CONTROLLER_BUTTON_DPAD_LEFT};
-        binds[ACT_RIGHT]  = {"right",  "右移",     0x12, {SDLK_RIGHT, SDLK_d},        SDL_CONTROLLER_BUTTON_DPAD_RIGHT};
-        binds[ACT_SELECT] = {"select", "决定/A",   0x14, {SDLK_z,     SDLK_j},        SDL_CONTROLLER_BUTTON_A};
-        binds[ACT_CANCEL] = {"cancel", "取消/B",   0x0A, {SDLK_x,     SDLK_k},        SDL_CONTROLLER_BUTTON_B};
-        binds[ACT_SOFT1]  = {"soft1",  "左软键/L", 0x15, {SDLK_q,     SDLK_u},        SDL_CONTROLLER_BUTTON_LEFTSHOULDER};
-        binds[ACT_SOFT2]  = {"soft2",  "右软键/R", 0x16, {SDLK_e,     SDLK_i},        SDL_CONTROLLER_BUTTON_RIGHTSHOULDER};
-        binds[ACT_POUND]  = {"pound",  "井号/#",   0x0B, {SDLK_c,     SDLK_l},        SDL_CONTROLLER_BUTTON_X};
-        binds[ACT_KEY1]   = {"key1",   "上翻页/1", 0x01, {SDLK_1,     SDLK_PAGEUP},   PAD_BTN_LT};
-        binds[ACT_KEY4]   = {"key4",   "下翻页/4", 0x04, {SDLK_4,     SDLK_PAGEDOWN}, PAD_BTN_RT};
-        binds[ACT_TURBO]  = {"turbo",  "按住倍速", -1,   {SDLK_TAB,   SDLK_BACKQUOTE}, SDL_CONTROLLER_BUTTON_Y};
+        binds[ACT_UP]     = {"up",     "上移",     "上",       "Up",       0x11, {SDLK_UP,    SDLK_w},        SDL_CONTROLLER_BUTTON_DPAD_UP};
+        binds[ACT_DOWN]   = {"down",   "下移",     "下",       "Down",     0x13, {SDLK_DOWN,  SDLK_s},        SDL_CONTROLLER_BUTTON_DPAD_DOWN};
+        binds[ACT_LEFT]   = {"left",   "左移",     "左",       "Left",     0x10, {SDLK_LEFT,  SDLK_a},        SDL_CONTROLLER_BUTTON_DPAD_LEFT};
+        binds[ACT_RIGHT]  = {"right",  "右移",     "右",       "Right",    0x12, {SDLK_RIGHT, SDLK_d},        SDL_CONTROLLER_BUTTON_DPAD_RIGHT};
+        binds[ACT_SELECT] = {"select", "决定/A",   "決定/A",   "OK/A",     0x14, {SDLK_z,     SDLK_j},        SDL_CONTROLLER_BUTTON_A};
+        binds[ACT_CANCEL] = {"cancel", "取消/B",   "戻る/B",   "Cancel/B", 0x0A, {SDLK_x,     SDLK_k},        SDL_CONTROLLER_BUTTON_B};
+        binds[ACT_SOFT1]  = {"soft1",  "左软键/L", "左ソフト", "Soft1/L",  0x15, {SDLK_q,     SDLK_u},        SDL_CONTROLLER_BUTTON_LEFTSHOULDER};
+        binds[ACT_SOFT2]  = {"soft2",  "右软键/R", "右ソフト", "Soft2/R",  0x16, {SDLK_e,     SDLK_i},        SDL_CONTROLLER_BUTTON_RIGHTSHOULDER};
+        binds[ACT_POUND]  = {"pound",  "井号/#",   "#キー",    "Pound/#",  0x0B, {SDLK_c,     SDLK_l},        SDL_CONTROLLER_BUTTON_X};
+        binds[ACT_KEY1]   = {"key1",   "上翻页/1", "頁上/1",   "PgUp/1",   0x01, {SDLK_1,     SDLK_PAGEUP},   PAD_BTN_LT};
+        binds[ACT_KEY4]   = {"key4",   "下翻页/4", "頁下/4",   "PgDn/4",   0x04, {SDLK_4,     SDLK_PAGEDOWN}, PAD_BTN_RT};
+        binds[ACT_TURBO]  = {"turbo",  "按住倍速", "倍速",     "Turbo",    -1,   {SDLK_TAB,   SDLK_BACKQUOTE}, SDL_CONTROLLER_BUTTON_Y};
     }
 
     void clear_held_states() {
@@ -4070,7 +4092,7 @@ struct UiInputManager {
 
         // Center Status / F1 Hint
         if (is_turbo_held() && !g_pvp.active()) {
-            std::string c_txt = ">> 倍速";
+            std::string c_txt = tr(">> 倍速", ">> 倍速", ">> TURBO");
             int cw = measure_ui_text(c_txt);
             ui_draw_text(c_txt, 120 - cw / 2, 254, 0xFFFFD448u);
         } else if (g_pvp.active()) {
@@ -4081,11 +4103,15 @@ struct UiInputManager {
             int cw = measure_ui_text(c_txt);
             ui_draw_text(c_txt, 120 - cw / 2, 254, g_pvp.match_started() ? 0xFF68FF9Au : 0xFF74C4FFu);
         } else if (online_mode) {
-            std::string c_txt = touch.enabled() ? "在线:MENU" : "在线:F1";
+            std::string c_txt = touch.enabled()
+                ? tr("在线:MENU", "通信:MENU", "ON:MENU")
+                : tr("在线:F1", "通信:F1", "ON:F1");
             int cw = measure_ui_text(c_txt);
             ui_draw_text(c_txt, 120 - cw / 2, 254, 0xFF74D8FFu);
         } else {
-            std::string c_txt = touch.enabled() ? "MENU:设置" : "F1:设置";
+            std::string c_txt = touch.enabled()
+                ? tr("MENU:设置", "MENU:設定", "MENU:OPT")
+                : tr("F1:设置", "F1:設定", "F1:MENU");
             int cw = measure_ui_text(c_txt);
             ui_draw_text(c_txt, 120 - cw / 2, 254, 0xFF8A9CC2u);
         }
@@ -4159,7 +4185,7 @@ struct UiInputManager {
             }
             int assist_hud_right_x = 0;
             if (assist_cfg.show_assist_hud) {
-                std::string summary = assist_cfg.build_hud_summary(assist_hold_down, assist_hud.en_native_bas_max);
+                std::string summary = assist_cfg.build_hud_summary(assist_hold_down, assist_hud.en_native_bas_max, effective_ui_lang());
                 if (!summary.empty()) {
                     if (measure_ui_text(summary) > 224) {
                         while (measure_ui_text(summary + "..") > 224 && summary.size() > 3) {
@@ -4179,7 +4205,7 @@ struct UiInputManager {
                 uint64_t rem = autosave_badge_until_ms - now_ms;
                 uint32_t alpha = (rem < 350ULL) ? static_cast<uint32_t>((rem * 235ULL) / 350ULL) : 235u;
                 if (alpha > 0u) {
-                    std::string lbl = "● 自动存档";
+                    std::string lbl = tr("● 自动存档", "● 自動セーブ", "* AUTO SAVE");
                     int bw = measure_ui_text(lbl) + 10;
                     int bx = 237 - bw;
                     int by = (assist_hud_right_x + 4 > bx) ? 208 : 224;
@@ -4194,12 +4220,19 @@ struct UiInputManager {
         }
         if (toast_frames > 0 && !toast_text.empty()) {
             uint32_t alpha = (toast_frames < 20) ? static_cast<uint32_t>(toast_frames * 255 / 20) : 235u;
-            int tw = measure_ui_text(toast_text);
+            std::string disp_toast = toast_text;
+            if (measure_ui_text(disp_toast) > 224) {
+                while (measure_ui_text(disp_toast + "..") > 224 && disp_toast.size() > 3) {
+                    pop_utf8_char(disp_toast);
+                }
+                disp_toast += "..";
+            }
+            int tw = measure_ui_text(disp_toast);
             int bw = std::min(232, tw + 14);
             int bx = (240 - bw) / 2;
             ui_fill_rect(bx, 4, bw, 17, ((alpha * 220 / 255) << 24) | 0x10182Cu);
             ui_draw_border(bx, 4, bw, 17, (alpha << 24) | 0x5898E8u);
-            ui_draw_text(toast_text, bx + (bw - tw) / 2, 16, (alpha << 24) | 0xFFFFFFu);
+            ui_draw_text(disp_toast, bx + (bw - tw) / 2, 16, (alpha << 24) | 0xFFFFFFu);
             if (tick_toast) --toast_frames;
         }
     }
@@ -4272,7 +4305,9 @@ struct UiInputManager {
         if (!win) return;
         is_fullscreen = !is_fullscreen;
         SDL_SetWindowFullscreen(win, is_fullscreen ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0);
-        show_toast(is_fullscreen ? "全屏模式: 开启" : "全屏模式: 关闭");
+        show_toast(is_fullscreen
+            ? tr("全屏模式: 开启", "フルスクリーン: ON", "Fullscreen: ON")
+            : tr("全屏模式: 关闭", "フルスクリーン: OFF", "Fullscreen: OFF"));
     }
 
     void save_screenshot_bmp(const uint32_t* game_fb, const uint32_t* game_pix_text, const uint32_t* game_hd_text, int cur_hd_scale) {
@@ -4313,7 +4348,7 @@ struct UiInputManager {
             ? std::string(fname)
             : (std::filesystem::path(data_dir) / fname).string();
         if (SDL_SaveBMP(surf, out_path.c_str()) == 0) {
-            show_toast(std::string("已保存截图: ") + fname);
+            show_toast(std::string(tr("已保存截图: ", "スクリーンショット保存: ", "Saved screenshot: ")) + fname);
         }
         SDL_FreeSurface(surf);
     }
@@ -4398,7 +4433,8 @@ struct UiInputManager {
         bool status_ok = false;
         bool rooms_ok = false;
         std::string server_url;
-        std::string stat_msg;
+        int open_rooms = 0;
+        int active_matches = 0;
         std::vector<pvp::PvpRoomInfo> rooms;
         bool ready = false;
     };
@@ -4438,7 +4474,7 @@ struct UiInputManager {
                 bool ok_so_far = true;
                 if (req.probe_status) {
                     res.has_status = true;
-                    res.status_ok = pvp::PvpClientSession::check_server_status(req.server_url, res.stat_msg, 1500);
+                    res.status_ok = pvp::PvpClientSession::check_server_status(req.server_url, res.open_rooms, res.active_matches, 1500);
                     ok_so_far = res.status_ok;
                 }
                 if (ok_so_far && req.fetch_rooms) {
@@ -4522,11 +4558,14 @@ struct UiInputManager {
         }
         if (res.has_status) {
             if (res.status_ok) {
-                show_toast("已连接 " + res.server_url + " (" + res.stat_msg + ")", 120);
+                std::string stat_s = std::string(tr("房间:", "部屋:", "Rooms:")) + std::to_string(res.open_rooms) +
+                                     tr(" 对战中:", " 対戦:", " Live:") + std::to_string(res.active_matches);
+                show_toast(std::string(tr("已连接 ", "接続完了 ", "Connected ")) + res.server_url + " (" + stat_s + ")", 120);
             } else {
                 overlay_open_rooms.clear();
                 if (pvp_menu_choice >= 2) pvp_menu_choice = 1;
-                show_toast("未连上 " + res.server_url + " (请检查地址或端口)", 120);
+                show_toast(std::string(tr("未连上 ", "接続失敗 ", "Failed ")) + res.server_url +
+                           tr(" (请检查地址或端口)", " (アドレス/ポート確認)", " (check host/port)"), 120);
                 return;
             }
         }
@@ -4593,13 +4632,13 @@ struct UiInputManager {
         overlay_open_rooms.clear();
         if (pvp_menu_choice >= 2) pvp_menu_choice = 0;
         save_config();
-        show_toast("正在连接 " + server_url + "...", 90);
+        show_toast(std::string(tr("正在连接 ", "接続中 ", "Connecting ")) + server_url + "...", 90);
         start_async_probe(true, true);
     }
 
     void cycle_server_preset(int dir) {
         if (g_pvp.active()) {
-            show_toast("请先退出当前对战房间再修改地址", 90);
+            show_toast(tr("请先退出当前对战房间再修改地址", "対戦部屋を出てから変更してください", "Leave PvP room before changing server"), 90);
             return;
         }
         const std::vector<std::string> presets = {
@@ -4618,7 +4657,9 @@ struct UiInputManager {
     void cycle_audio_synth(int dir) {
         int total = g_audio.total_synth_choices();
         if (total <= 1) {
-            show_toast("未检测到 .sf2 音色库 (可放 .sf2 到 soundfonts/)", 130);
+            show_toast(tr("未检测到 .sf2 音色库 (可放 .sf2 到 soundfonts/)",
+                          ".sf2音源なし (soundfonts/に配置可能)",
+                          "No .sf2 found (put .sf2 in soundfonts/)"), 130);
             return;
         }
         g_audio.cycle_synth(dir);
@@ -4630,26 +4671,34 @@ struct UiInputManager {
         save_config();
         std::string dname = g_audio.current_synth_display_name();
         int pos = g_audio.current_synth_choice_pos() + 1;
-        std::string prefix = audio_use_sf2 ? "波表音源: " : "怀旧音源: ";
+        std::string prefix = audio_use_sf2
+            ? tr("波表音源: ", "SF2音源: ", "SF2 Synth: ")
+            : tr("怀旧音源: ", "FM音源: ", "FM Synth: ");
         show_toast(prefix + dname + " (" + std::to_string(pos) + "/" + std::to_string(total) + ")", 95);
     }
 
     void toggle_fps_mode() {
         high_fps_mode = !high_fps_mode;
         save_config();
-        show_toast(high_fps_mode ? "帧率模式: 60 FPS (丝滑插值)" : "帧率模式: 15 FPS (原版帧率)", 90);
+        show_toast(high_fps_mode
+            ? tr("帧率模式: 60 FPS (丝滑插值)", "FPS: 60 FPS (補間あり)", "FPS: 60 FPS (Smooth)")
+            : tr("帧率模式: 15 FPS (原版帧率)", "FPS: 15 FPS (オリジナル)", "FPS: 15 FPS (Original)"), 90);
     }
 
     void toggle_font_mode() {
         hd_font_mode = !hd_font_mode;
         save_config();
-        show_toast(hd_font_mode ? "字体模式: 高清平滑 (HD)" : "字体模式: 原版像素 (12px)", 90);
+        show_toast(hd_font_mode
+            ? tr("字体模式: 高清平滑 (HD)", "フォント: HD滑らか", "Font Mode: HD Smooth")
+            : tr("字体模式: 原版像素 (12px)", "フォント: 12pxドット", "Font Mode: Pixel (12px)"), 90);
     }
 
     void cycle_active_font(int dir) {
         size_t cnt = g_ft.selectable_font_count(hd_font_mode);
         if (cnt <= 1) {
-            show_toast("当前模式仅检测到 1 款字体 (可放 .ttf/.otf 到 fonts/)", 120);
+            show_toast(tr("当前模式仅检测到 1 款字体 (可放 .ttf/.otf 到 fonts/)",
+                          "フォントは1種のみ (fonts/に追加可能)",
+                          "Only 1 font found (put .ttf/.otf in fonts/)"), 120);
             return;
         }
         std::string fname = g_ft.cycle_font(hd_font_mode, dir);
@@ -4658,15 +4707,17 @@ struct UiInputManager {
             else pixel_font_name = fname;
             save_config();
         }
-        std::string dname = g_ft.current_font_display_name(hd_font_mode);
+        std::string dname = g_ft.current_font_display_name(hd_font_mode, effective_ui_lang());
         size_t pos = g_ft.current_selectable_pos(hd_font_mode) + 1;
-        std::string prefix = hd_font_mode ? "高清字体: " : "像素字体: ";
+        std::string prefix = hd_font_mode
+            ? tr("高清字体: ", "HDフォント: ", "HD Font: ")
+            : tr("像素字体: ", "ドットフォント: ", "Pixel Font: ");
         show_toast(prefix + dname + " (" + std::to_string(pos) + "/" + std::to_string(cnt) + ")", 90);
     }
 
     void toggle_language_mode() {
         if (is_en_rom) {
-            show_toast("当前为粉丝英化版 ROM (仅支持英文，中/日请使用日版 ROM)", 130);
+            show_toast("Fan EN ROM (English only; use JP ROM for ZH/JP)", 130);
             return;
         }
         bool currently_zh = (lang_mode == loc::LangMode::Zh) ||
@@ -4675,14 +4726,14 @@ struct UiInputManager {
             lang_mode = loc::LangMode::Orig;
             g_loc.set_lang_mode(lang_mode);
             save_config();
-            show_toast("语言模式: 日文原版 (JP) (静态菜单重启生效)", 120);
+            show_toast("言語: 日本語 (静的テキストは再起動後反映)", 120);
         } else {
             lang_mode = loc::LangMode::Zh;
             discover_and_load_translation();
             g_loc.set_lang_mode(lang_mode);
             save_config();
             if (g_loc.translated_count() > 0) {
-                show_toast("汉化补丁: 开启 (已热重载 " + std::to_string(g_loc.translated_count()) + " 条, 静态菜单重启生效)", 140);
+                show_toast("语言: 简体中文 (已加载 " + std::to_string(g_loc.translated_count()) + " 条, 静态菜单重启生效)", 140);
             } else {
                 std::string fname = is_lon_game ? "lon_zh.json" : "pon_zh.json";
                 show_toast("汉化补丁: 未找到有效译文 (assets/translations/" + fname + ")", 140);
@@ -4692,18 +4743,20 @@ struct UiInputManager {
 
     void toggle_pvp_format() {
         if (g_pvp.active()) {
-            show_toast("对战房间进行中，无法更改赛制", 90);
+            show_toast(tr("对战房间进行中，无法更改赛制", "対戦中は形式を変更できません", "Cannot change format during match"), 90);
             return;
         }
         pvp_bo3_mode = !pvp_bo3_mode;
         g_pvp.set_preferred_format(pvp_bo3_mode ? pvp::PVP_FORMAT_TRIPLE : pvp::PVP_FORMAT_SINGLE);
         save_config();
-        show_toast(pvp_bo3_mode ? "对战赛制: 三回战 (BO3·三局两胜)" : "对战赛制: 一回战 (Single)", 90);
+        show_toast(pvp_bo3_mode
+            ? tr("对战赛制: 三回战 (BO3·三局两胜)", "対戦形式: トリプルバトル (BO3)", "PvP Format: Triple Battle (BO3)")
+            : tr("对战赛制: 一回战 (Single)", "対戦形式: シングルバトル", "PvP Format: Single Battle"), 90);
     }
 
     void toggle_net_mode() {
         if (g_pvp.active()) {
-            show_toast("请先在第一行退出当前对战房间", 90);
+            show_toast(tr("请先在第一行退出当前对战房间", "先に対戦部屋を退出してください", "Leave the active PvP room first"), 90);
             return;
         }
         online_mode = !online_mode;
@@ -4715,7 +4768,7 @@ struct UiInputManager {
             g_pvp.close_udp();
             overlay_open_rooms.clear();
             pvp_menu_choice = 0;
-            show_toast("通信模式: 本地离线模拟", 90);
+            show_toast(tr("通信模式: 本地离线模拟", "通信モード: オフライン模擬", "Network: Offline Simulation"), 90);
         }
     }
 
@@ -4761,7 +4814,9 @@ struct UiInputManager {
         }
         assist_cfg.sanitize();
         save_config();
-        show_toast(assist_cfg.master_enabled ? "减负辅助总开关: 开启" : "减负辅助总开关: 关闭", 90);
+        show_toast(assist_cfg.master_enabled
+            ? tr("减负辅助总开关: 开启", "アシスト機能: ON", "Assist Master: ON")
+            : tr("减负辅助总开关: 关闭", "アシスト機能: OFF", "Assist Master: OFF"), 90);
     }
 
     void toggle_assist_buster_quick() {
@@ -4770,13 +4825,13 @@ struct UiInputManager {
             assist_cfg.buster_mult = 1;
             assist_cfg.sanitize();
             save_config();
-            show_toast("洛克炮强化: ×1 (原版)", 90);
+            show_toast(tr("洛克炮强化: ×1 (原版)", "バスター強化: ×1 (標準)", "Buster Mult: x1 (Default)"), 90);
         } else {
             assist_cfg.buster_mult = std::clamp<int32_t>(assist_cfg.last_nonzero_buster_mult, 2, 9999);
             assist_cfg.master_enabled = true;
             assist_cfg.sanitize();
             save_config();
-            show_toast("洛克炮强化: ×" + std::to_string(assist_cfg.buster_mult), 90);
+            show_toast(std::string(tr("洛克炮强化: ×", "バスター強化: ×", "Buster Mult: x")) + std::to_string(assist_cfg.buster_mult), 90);
         }
     }
 
@@ -4786,20 +4841,20 @@ struct UiInputManager {
             assist_cfg.wild_boss_only = false;
             assist_cfg.encounter_rate_pct = 500;
             assist_cfg.master_enabled = true;
-            msg = "遇敌模式: 500% 高遇敌";
+            msg = tr("遇敌模式: 500% 高遇敌", "エンカウント: 500% 高確率", "Encounter: 500% High");
         } else if (assist_cfg.encounter_rate_pct >= 200) {
             assist_cfg.encounter_rate_pct = 100;
-            msg = "遇敌模式: 100% 原版";
+            msg = tr("遇敌模式: 100% 原版", "エンカウント: 100% 標準", "Encounter: 100% Default");
         } else if (assist_cfg.encounter_rate_pct == 0) {
             assist_cfg.wild_boss_only = true;
             assist_cfg.encounter_rate_pct = 100;
             assist_cfg.master_enabled = true;
-            msg = "遇敌模式: 仅遇野生Boss (潜行)";
+            msg = tr("遇敌模式: 仅遇野生Boss (潜行)", "エンカウント: ボス限定", "Encounter: Wild Boss Only");
         } else {
             assist_cfg.wild_boss_only = false;
             assist_cfg.encounter_rate_pct = 0;
             assist_cfg.master_enabled = true;
-            msg = "遇敌模式: 0% 不遇敌";
+            msg = tr("遇敌模式: 0% 不遇敌", "エンカウント: 0% 遭遇なし", "Encounter: 0% None");
         }
         assist_cfg.sanitize();
         save_config();
@@ -4841,7 +4896,7 @@ struct UiInputManager {
                 g_pvp.send_match_end(0);
             }
             g_pvp.close_udp();
-            show_toast("已退出对战房间 #" + std::to_string(old_rm), 90);
+            show_toast(std::string(tr("已退出对战房间 #", "対戦部屋を退出 #", "Left PvP room #")) + std::to_string(old_rm), 90);
             close_overlay();
             return;
         }
@@ -4852,11 +4907,12 @@ struct UiInputManager {
         if (pvp_menu_choice == 0) {
             g_pvp.set_preferred_format(pvp_bo3_mode ? pvp::PVP_FORMAT_TRIPLE : pvp::PVP_FORMAT_SINGLE);
             if (g_pvp.create_room(server_url, pvp_uid, player_name, gm)) {
-                std::string fmt_tag = g_pvp.is_triple_battle() ? " [三回战]" : "";
-                show_toast("已创建房间 #" + std::to_string(g_pvp.room_id()) + fmt_tag + " 等待挑战者...", 180);
+                std::string fmt_tag = g_pvp.is_triple_battle() ? tr(" [三回战]", " [BO3]", " [BO3]") : "";
+                show_toast(std::string(tr("已创建房间 #", "部屋作成 #", "Created Room #")) + std::to_string(g_pvp.room_id()) + fmt_tag +
+                           tr(" 等待挑战者...", " 相手待機中...", " waiting..."), 180);
                 close_overlay();
             } else {
-                show_toast("创建失败: 无法连接 " + server_url, 120);
+                show_toast(std::string(tr("创建失败: 无法连接 ", "作成失敗: 接続不可 ", "Create failed: ")) + server_url, 120);
             }
         } else {
             uint32_t target_room = 0;
@@ -4864,17 +4920,17 @@ struct UiInputManager {
                 target_room = overlay_open_rooms[static_cast<size_t>(pvp_menu_choice - 2)].room_id;
             }
             if (g_pvp.join_room(server_url, target_room, pvp_uid, player_name, gm)) {
-                show_toast("已加入 #" + std::to_string(g_pvp.room_id()) + " VS " + g_pvp.opponent_name(), 150);
+                show_toast(std::string(tr("已加入 #", "参加 #", "Joined #")) + std::to_string(g_pvp.room_id()) + " VS " + g_pvp.opponent_name(), 150);
                 close_overlay();
             } else {
                 const std::string& jerr = g_pvp.last_join_error();
                 refresh_open_rooms();
                 if (jerr == "same_uid") {
-                    show_toast("无法加入自己创建的房间", 120);
+                    show_toast(tr("无法加入自己创建的房间", "自分の部屋には参加不可", "Cannot join your own room"), 120);
                 } else if (jerr == "network_error") {
-                    show_toast("加入失败: 无法连接 " + server_url, 120);
+                    show_toast(std::string(tr("加入失败: 无法连接 ", "参加失敗: 接続不可 ", "Join failed: ")) + server_url, 120);
                 } else {
-                    show_toast("暂无可加入的对战房间 (" + server_url + ")", 120);
+                    show_toast(std::string(tr("暂无可加入的对战房间 (", "参加可能な部屋なし (", "No open rooms (")) + server_url + ")", 120);
                 }
             }
         }
@@ -4910,7 +4966,7 @@ struct UiInputManager {
             if (touch.handle_event(ev, out_w, out_h, true, td)) {
                 if (td.layout_saved) {
                     save_config();
-                    show_toast("触控布局已保存", 90);
+                    show_toast(tr("触控布局已保存", "タッチ配置を保存", "Touch layout saved"), 90);
                 }
                 for (SDL_Keycode k : td.overlay_keys) {
                     SDL_Event synth{};
@@ -4959,14 +5015,14 @@ struct UiInputManager {
                                 server_url = trimmed;
                                 connect_and_probe_server();
                             } else {
-                                show_toast("请先退出当前对战房间再修改地址", 90);
+                                show_toast(tr("请先退出当前对战房间再修改地址", "対戦部屋を出てから変更してください", "Leave PvP room before changing server"), 90);
                             }
                         } else if (overlay_text_edit_mode == 2) {
                             player_name = trimmed;
                             save_config();
                             overlay_text_edit_mode = 0;
                             SDL_StopTextInput();
-                            show_toast("玩家昵称已更新: " + player_name, 90);
+                            show_toast(std::string(tr("玩家昵称已更新: ", "名前を更新: ", "Nickname: ")) + player_name, 90);
                         } else if (is_numeric && trimmed != "-") {
                             int32_t val = static_cast<int32_t>(std::atoi(trimmed.c_str()));
                             std::string msg;
@@ -4974,39 +5030,39 @@ struct UiInputManager {
                                 case 10:
                                     assist_cfg.buster_mult = val;
                                     assist_cfg.sanitize();
-                                    msg = "洛克炮倍率: ×" + std::to_string(assist_cfg.buster_mult);
+                                    msg = std::string(tr("洛克炮倍率: ×", "バスター倍率: ×", "Buster Mult: x")) + std::to_string(assist_cfg.buster_mult);
                                     break;
                                 case 11:
                                     assist_cfg.damage_taken_pct = val;
                                     assist_cfg.sanitize();
-                                    msg = "受伤倍率: " + std::to_string(assist_cfg.damage_taken_pct) + "%";
+                                    msg = std::string(tr("受伤倍率: ", "被ダメ倍率: ", "Damage Taken: ")) + std::to_string(assist_cfg.damage_taken_pct) + "%";
                                     break;
                                 case 12:
                                     assist_cfg.encounter_rate_pct = val;
                                     assist_cfg.sanitize();
-                                    msg = "遇敌率: " + std::to_string(assist_cfg.encounter_rate_pct) + "%";
+                                    msg = std::string(tr("遇敌率: ", "エンカウント率: ", "Encounter Rate: ")) + std::to_string(assist_cfg.encounter_rate_pct) + "%";
                                     break;
                                 case 13:
                                     assist_cfg.ex_boss_tier = val;
                                     assist_cfg.sanitize();
                                     msg = (assist_cfg.ex_boss_tier < 0)
-                                        ? "EX Boss形态: 自动"
-                                        : ("EX Boss形态: V" + std::to_string(assist_cfg.ex_boss_tier + 1));
+                                        ? std::string(tr("EX Boss形态: 自动", "EXボス段階: 自動", "EX Boss Tier: Auto"))
+                                        : (std::string(tr("EX Boss形态: V", "EXボス段階: V", "EX Boss Tier: V")) + std::to_string(assist_cfg.ex_boss_tier + 1));
                                     break;
                                 case 14:
                                     assist_cfg.zenny_rate_pct = val;
                                     assist_cfg.sanitize();
-                                    msg = "金钱倍率: " + std::to_string(assist_cfg.zenny_rate_pct) + "%";
+                                    msg = std::string(tr("金钱倍率: ", "ゼニー倍率: ", "Zenny Rate: ")) + std::to_string(assist_cfg.zenny_rate_pct) + "%";
                                     break;
                                 case 15:
                                     assist_cfg.run_speed_pct = val;
                                     assist_cfg.sanitize();
-                                    msg = "跑步速度: " + std::to_string(assist_cfg.run_speed_pct) + "%";
+                                    msg = std::string(tr("跑步速度: ", "移動速度: ", "Run Speed: ")) + std::to_string(assist_cfg.run_speed_pct) + "%";
                                     break;
                                 case 16:
                                     assist_cfg.custom_gauge_pct = val;
                                     assist_cfg.sanitize();
-                                    msg = "自定义槽速度: " + std::to_string(assist_cfg.custom_gauge_pct) + "%";
+                                    msg = std::string(tr("自定义槽速度: ", "カスタム速度: ", "Custom Gauge: ")) + std::to_string(assist_cfg.custom_gauge_pct) + "%";
                                     break;
                                 default: break;
                             }
@@ -5171,7 +5227,7 @@ struct UiInputManager {
                     case 15:
                         assist_cfg.reset_to_vanilla();
                         save_config();
-                        show_toast("已将全部减负辅助恢复原版默认", 90);
+                        show_toast(tr("已将全部减负辅助恢复原版默认", "アシスト設定を全て初期化しました", "Reset all Assist settings to default"), 90);
                         break;
                     case 16:
                         exit_subpage();
@@ -5183,7 +5239,9 @@ struct UiInputManager {
             auto toggle_auto_save = [&]() {
                 auto_save_enabled = !auto_save_enabled;
                 save_config();
-                show_toast(auto_save_enabled ? "自动存档: 开启 (切图自动存)" : "自动存档: 关闭", 90);
+                show_toast(auto_save_enabled
+                    ? tr("自动存档: 开启 (切图自动存)", "自動セーブ: ON (エリア切替時)", "Auto-Save: ON (on map change)")
+                    : tr("自动存档: 关闭", "自動セーブ: OFF", "Auto-Save: OFF"), 90);
             };
 
             auto activate_save_row = [&]() {
@@ -5193,22 +5251,22 @@ struct UiInputManager {
                         break;
                     case 1:
                         if (g_pvp.active()) {
-                            show_toast("联机对战期间无法读取存档", 90);
+                            show_toast(tr("联机对战期间无法读取存档", "対戦中はロードできません", "Cannot load save during PvP"), 90);
                         } else if (g_runtime && g_runtime->has_auto_save()) {
                             g_runtime->request_save_load(2);
                             close_overlay();
                         } else {
-                            show_toast("暂无可读取的自动存档", 90);
+                            show_toast(tr("暂无可读取的自动存档", "自動セーブがありません", "No Auto-Save available"), 90);
                         }
                         break;
                     case 2:
                         if (g_pvp.active()) {
-                            show_toast("联机对战期间无法读取存档", 90);
+                            show_toast(tr("联机对战期间无法读取存档", "対戦中はロードできません", "Cannot load save during PvP"), 90);
                         } else if (g_runtime && g_runtime->has_manual_save()) {
                             g_runtime->request_save_load(1);
                             close_overlay();
                         } else {
-                            show_toast("暂无可读取的手动存档", 90);
+                            show_toast(tr("暂无可读取的手动存档", "手動セーブがありません", "No Manual Save available"), 90);
                         }
                         break;
                     case 3:
@@ -5286,7 +5344,7 @@ struct UiInputManager {
                     toggle_pvp_format();
                 } else if (overlay_sel_row == 2) {
                     if (g_pvp.active()) {
-                        show_toast("请先退出当前对战房间再修改地址", 90);
+                        show_toast(tr("请先退出当前对战房间再修改地址", "対戦部屋を出てから変更してください", "Leave PvP room before changing server"), 90);
                     } else {
                         overlay_text_edit_mode = 1;
                         overlay_text_edit_buf = server_url;
@@ -5329,7 +5387,7 @@ struct UiInputManager {
                 } else if (overlay_sel_row == BIND_END_ROW) {
                     reset_defaults();
                     save_config();
-                    show_toast("已恢复默认按键配置");
+                    show_toast(tr("已恢复默认按键配置", "キー設定を初期化しました", "Controls reset to defaults"));
                 } else if (overlay_sel_row == BIND_END_ROW + 1) {
                     close_overlay();
                 } else if (overlay_sel_row == BIND_END_ROW + 2) {
@@ -5413,6 +5471,7 @@ struct UiInputManager {
     }
 
     void render_overlay_onto_display_buf() {
+        const UiLang lang = effective_ui_lang();
         bool live_pvp = g_pvp.active();
         ui_fill_rect(0, 0, 240, 240, live_pvp ? 0xB8080C18u : 0xDC080C18u);
 
@@ -5421,31 +5480,35 @@ struct UiInputManager {
         ui_draw_border(4, 4, 232, 18, live_pvp ? 0xFF4CC88Au : 0xFF4F78C8u);
         std::string title;
         if (overlay_page == 1) {
-            title = live_pvp ? "减负设置 (联机PvP期间自动禁用)" : "减负与作弊设置 (Enter手输 / ←→切)";
+            title = live_pvp
+                ? tr("减负设置 (联机PvP期间自动禁用)", "アシスト設定 (PvP中は自動無効)", "Assist (Disabled in PvP)")
+                : tr("减负与作弊设置 (Enter手输 / ←→切)", "アシスト設定 (Enter入力 / ←→)", "Assist Settings (Enter / <- ->)");
         } else if (overlay_page == 2) {
-            title = "存档管理 — 自动存档与手动存档";
+            title = tr("存档管理 — 自动存档与手动存档", "セーブ管理 — 自動・手動セーブ", "Save Manager - Auto & Manual");
         } else {
             title = live_pvp
-                ? (g_pvp.match_started() ? "联机菜单 — 对战后台运行中 (F1关闭)" : "联机菜单 — 房间等待中 (F1关闭)")
-                : "联机对战与模拟器设置 (F1 / Esc)";
+                ? (g_pvp.match_started()
+                    ? tr("联机菜单 — 对战后台运行中 (F1关闭)", "通信メニュー — 対戦中 (F1閉じる)", "Online Menu - Match Live (F1)")
+                    : tr("联机菜单 — 房间等待中 (F1关闭)", "通信メニュー — 待機中 (F1閉じる)", "Online Menu - Waiting (F1)"))
+                : tr("联机对战与模拟器设置 (F1 / Esc)", "通信対戦・エミュレータ設定 (F1)", "NetBattle & Settings (F1 / Esc)");
         }
         ui_draw_text(title, 120 - measure_ui_text(title) / 2, 17, 0xFFFFFFFFu);
 
         // Dynamic section header
         if (overlay_page == 0 && overlay_sel_row >= BIND_START_ROW && overlay_sel_row < BIND_END_ROW) {
-            ui_draw_text("动作",  8,   34, 0xFF8EB0E8u);
-            ui_draw_text("键位1", 80,  34, 0xFF8EB0E8u);
-            ui_draw_text("键位2", 136, 34, 0xFF8EB0E8u);
-            ui_draw_text("手柄",  192, 34, 0xFF8EB0E8u);
+            ui_draw_text(tr("动作", "操作", "Action"), 8,   34, 0xFF8EB0E8u);
+            ui_draw_text(tr("键位1", "キー1", "Key 1"), 80,  34, 0xFF8EB0E8u);
+            ui_draw_text(tr("键位2", "キー2", "Key 2"), 136, 34, 0xFF8EB0E8u);
+            ui_draw_text(tr("手柄", "パッド", "Pad"),   192, 34, 0xFF8EB0E8u);
         } else if (overlay_page == 1) {
-            ui_draw_text("减负项目", 8, 34, 0xFF8EB0E8u);
-            ui_draw_text("当前倍率/状态 (Enter手输)", 84, 34, 0xFF8EB0E8u);
+            ui_draw_text(tr("减负项目", "アシスト項目", "Assist"), 8, 34, 0xFF8EB0E8u);
+            ui_draw_text(tr("当前倍率/状态 (Enter手输)", "現在値/状態 (Enter入力)", "Value (Enter to edit)"), 84, 34, 0xFF8EB0E8u);
         } else if (overlay_page == 2) {
-            ui_draw_text("存档项目", 8, 34, 0xFF8EB0E8u);
-            ui_draw_text("状态 / 位置", 84, 34, 0xFF8EB0E8u);
+            ui_draw_text(tr("存档项目", "セーブ項目", "Save Slot"), 8, 34, 0xFF8EB0E8u);
+            ui_draw_text(tr("状态 / 位置", "状態 / 場所", "Status / Location"), 84, 34, 0xFF8EB0E8u);
         } else {
-            ui_draw_text("功能选项", 8, 34, 0xFF8EB0E8u);
-            ui_draw_text("当前设置 (Enter / ←→)", 84, 34, 0xFF8EB0E8u);
+            ui_draw_text(tr("功能选项", "設定項目", "Option"), 8, 34, 0xFF8EB0E8u);
+            ui_draw_text(tr("当前设置 (Enter / ←→)", "現在設定 (Enter / ←→)", "Setting (Enter / <- ->)"), 84, 34, 0xFF8EB0E8u);
         }
         ui_fill_rect(6, 37, 228, 1, 0xFF324672u);
 
@@ -5455,6 +5518,10 @@ struct UiInputManager {
                 pop_utf8_char(txt);
             }
             return txt + "..";
+        };
+        auto fmt_chapter = [&](int32_t sina_no) -> std::string {
+            if (lang == UiLang::En) return "Ch." + std::to_string(sina_no);
+            return std::string("第") + std::to_string(sina_no) + (lang == UiLang::Jp ? "話" : "章");
         };
         const SaveSlotSummary page2_auto = (overlay_page == 2 && g_runtime) ? g_runtime->get_auto_save_summary() : SaveSlotSummary{};
         const SaveSlotSummary page2_manual = (overlay_page == 2 && g_runtime) ? g_runtime->get_manual_save_summary() : SaveSlotSummary{};
@@ -5478,32 +5545,34 @@ struct UiInputManager {
                 bool centered = false;
                 switch (r) {
                     case 0:
-                        label = "自动存档";
-                        val_str = auto_save_enabled ? "< 开启 (切图自动存) >" : "< 关闭 >";
+                        label = tr("自动存档", "自動セーブ", "Auto-Save");
+                        val_str = auto_save_enabled
+                            ? tr("< 开启 (切图自动存) >", "< ON (エリア切替時) >", "< ON (On Map Change) >")
+                            : tr("< 关闭 >", "< OFF >", "< OFF >");
                         vcol = auto_save_enabled ? 0xFF88FFAAu : 0xFFFF8888u;
                         break;
                     case 1:
-                        label = "读取自动存档";
+                        label = tr("读取自动存档", "自動ロード", "Load Auto");
                         if (page2_auto.exists) {
-                            val_str = truncate_fit("第" + std::to_string(page2_auto.sina_no) + "章 " + page2_auto.location_name, 138);
+                            val_str = truncate_fit(fmt_chapter(page2_auto.sina_no) + " " + page2_auto.location_name, 138);
                             vcol = 0xFF74D8FFu;
                         } else {
-                            val_str = "(暂无自动存档)";
+                            val_str = tr("(暂无自动存档)", "(自動セーブなし)", "(No Auto-Save)");
                             vcol = 0xFF7888A8u;
                         }
                         break;
                     case 2:
-                        label = "读取手动存档";
+                        label = tr("读取手动存档", "手動ロード", "Load Manual");
                         if (page2_manual.exists) {
-                            val_str = truncate_fit("第" + std::to_string(page2_manual.sina_no) + "章 " + page2_manual.location_name, 138);
+                            val_str = truncate_fit(fmt_chapter(page2_manual.sina_no) + " " + page2_manual.location_name, 138);
                             vcol = 0xFFFFD874u;
                         } else {
-                            val_str = "(暂无手动存档)";
+                            val_str = tr("(暂无手动存档)", "(手動セーブなし)", "(No Manual Save)");
                             vcol = 0xFF7888A8u;
                         }
                         break;
                     case 3:
-                        val_str = "[ 返回主设置菜单 ]";
+                        val_str = tr("[ 返回主设置菜单 ]", "[ メイン設定に戻る ]", "[ Back to Settings ]");
                         vcol = is_sel ? 0xFF88FFAAu : 0xFFC8D8F8u;
                         centered = true;
                         break;
@@ -5525,102 +5594,158 @@ struct UiInputManager {
                 bool centered = false;
                 switch (r) {
                     case 0:
-                        label = "辅助总开关";
+                        label = tr("辅助总开关", "アシスト有効", "Master");
                         if (assist_cfg.hotkey_mode == 1) {
-                            val_str = assist_hold_down ? "< 按住F6生效中 >" : "< 待命(按住F6) >";
+                            val_str = assist_hold_down
+                                ? tr("< 按住F6生效中 >", "< F6長押し有効中 >", "< Active (Hold F6) >")
+                                : tr("< 待命(按住F6) >", "< 待機(F6長押し) >", "< Standby (Hold F6) >");
                             vcol = assist_hold_down ? 0xFF88FFAAu : 0xFFFFD874u;
                         } else {
-                            val_str = assist_cfg.master_enabled ? "< 开启 >" : "< 关闭 >";
+                            val_str = assist_cfg.master_enabled
+                                ? tr("< 开启 >", "< ON >", "< ON >")
+                                : tr("< 关闭 >", "< OFF >", "< OFF >");
                             vcol = assist_cfg.master_enabled ? 0xFF88FFAAu : 0xFFFF8888u;
                         }
                         break;
                     case 1:
-                        label = "F6热键模式";
-                        val_str = (assist_cfg.hotkey_mode == 1) ? "< 按住生效(Hold) >" : "< 点按切换(Trigger) >";
+                        label = tr("F6热键模式", "F6キー動作", "F6 Hotkey");
+                        val_str = (assist_cfg.hotkey_mode == 1)
+                            ? tr("< 按住生效(Hold) >", "< 長押し(Hold) >", "< Hold to Enable >")
+                            : tr("< 点按切换(Trigger) >", "< 切替(Toggle) >", "< Toggle On/Off >");
                         vcol = (assist_cfg.hotkey_mode == 1) ? 0xFF74D8FFu : 0xFF88FFAAu;
                         break;
                     case 2:
-                        label = "洛克炮倍率";
-                        if (assist_cfg.buster_mult == 1) { val_str = "< ×1 (原版) >"; vcol = 0xFF98A8C0u; }
-                        else if (assist_cfg.buster_mult == 100) { val_str = "< ×100 (百倍炮) >"; vcol = 0xFFFFD874u; }
-                        else { val_str = "< ×" + std::to_string(assist_cfg.buster_mult) + " >"; vcol = 0xFFFFD874u; }
+                        label = tr("洛克炮倍率", "バスター倍率", "Buster Mult");
+                        if (assist_cfg.buster_mult == 1) {
+                            val_str = tr("< ×1 (原版) >", "< ×1 (標準) >", "< x1 (Default) >");
+                            vcol = 0xFF98A8C0u;
+                        } else if (assist_cfg.buster_mult == 100) {
+                            val_str = tr("< ×100 (百倍炮) >", "< ×100 (MAX) >", "< x100 (MAX) >");
+                            vcol = 0xFFFFD874u;
+                        } else {
+                            val_str = std::string(lang == UiLang::En ? "< x" : "< ×") + std::to_string(assist_cfg.buster_mult) + " >";
+                            vcol = 0xFFFFD874u;
+                        }
                         break;
                     case 3:
-                        label = "受伤倍率";
-                        if (assist_cfg.damage_taken_pct == 100) { val_str = "< 100% (原版) >"; vcol = 0xFF98A8C0u; }
-                        else if (assist_cfg.damage_taken_pct == 0) { val_str = "< 0% (无伤) >"; vcol = 0xFF88FFAAu; }
-                        else { val_str = "< " + std::to_string(assist_cfg.damage_taken_pct) + "% >"; vcol = (assist_cfg.damage_taken_pct < 100) ? 0xFF88FFAAu : 0xFFFF9874u; }
+                        label = tr("受伤倍率", "被ダメ倍率", "Dmg Taken");
+                        if (assist_cfg.damage_taken_pct == 100) {
+                            val_str = tr("< 100% (原版) >", "< 100% (標準) >", "< 100% (Default) >");
+                            vcol = 0xFF98A8C0u;
+                        } else if (assist_cfg.damage_taken_pct == 0) {
+                            val_str = tr("< 0% (无伤) >", "< 0% (無敵) >", "< 0% (No Damage) >");
+                            vcol = 0xFF88FFAAu;
+                        } else {
+                            val_str = "< " + std::to_string(assist_cfg.damage_taken_pct) + "% >";
+                            vcol = (assist_cfg.damage_taken_pct < 100) ? 0xFF88FFAAu : 0xFFFF9874u;
+                        }
                         break;
                     case 4:
-                        label = "遇敌率倍率";
-                        if (assist_cfg.encounter_rate_pct == 100) { val_str = "< 100% (原版) >"; vcol = 0xFF98A8C0u; }
-                        else if (assist_cfg.encounter_rate_pct == 0) { val_str = "< 0% (不遇敌) >"; vcol = 0xFF74D8FFu; }
-                        else if (assist_cfg.encounter_rate_pct >= 10000) { val_str = "< 10000% (步步遇) >"; vcol = 0xFFFFD874u; }
-                        else { val_str = "< " + std::to_string(assist_cfg.encounter_rate_pct) + "% >"; vcol = 0xFFFFD874u; }
+                        label = tr("遇敌率倍率", "エンカ率", "Encounters");
+                        if (assist_cfg.encounter_rate_pct == 100) {
+                            val_str = tr("< 100% (原版) >", "< 100% (標準) >", "< 100% (Default) >");
+                            vcol = 0xFF98A8C0u;
+                        } else if (assist_cfg.encounter_rate_pct == 0) {
+                            val_str = tr("< 0% (不遇敌) >", "< 0% (遭遇なし) >", "< 0% (None) >");
+                            vcol = 0xFF74D8FFu;
+                        } else if (assist_cfg.encounter_rate_pct >= 10000) {
+                            val_str = tr("< 10000% (步步遇) >", "< 10000% (毎回) >", "< 10000% (Max) >");
+                            vcol = 0xFFFFD874u;
+                        } else {
+                            val_str = "< " + std::to_string(assist_cfg.encounter_rate_pct) + "% >";
+                            vcol = 0xFFFFD874u;
+                        }
                         break;
                     case 5:
-                        label = "仅遇野生Boss";
-                        val_str = assist_cfg.wild_boss_only ? "< 开启 (潜行锁定) >" : "< 关闭 >";
+                        label = tr("仅遇野生Boss", "ボス限定", "Boss Only");
+                        val_str = assist_cfg.wild_boss_only
+                            ? tr("< 开启 (潜行锁定) >", "< ON (ボス限定) >", "< ON (Stealth) >")
+                            : tr("< 关闭 >", "< OFF >", "< OFF >");
                         vcol = assist_cfg.wild_boss_only ? 0xFF88FFAAu : 0xFF98A8C0u;
                         break;
                     case 6:
-                        label = "隐藏EX Boss";
-                        if (assist_cfg.show_ex_boss == 0) { val_str = "< 关闭 >"; vcol = 0xFF98A8C0u; }
-                        else if (assist_cfg.show_ex_boss == 1) { val_str = "< 雷达提示 >"; vcol = 0xFF74D8FFu; }
-                        else { val_str = "< 雷达+无视剧情解锁 >"; vcol = 0xFFFFD874u; }
+                        label = tr("隐藏EX Boss", "EXボス表示", "EX Boss");
+                        if (assist_cfg.show_ex_boss == 0) {
+                            val_str = tr("< 关闭 >", "< OFF >", "< OFF >");
+                            vcol = 0xFF98A8C0u;
+                        } else if (assist_cfg.show_ex_boss == 1) {
+                            val_str = tr("< 雷达提示 >", "< レーダー表示 >", "< Radar HUD >");
+                            vcol = 0xFF74D8FFu;
+                        } else {
+                            val_str = tr("< 雷达+无视剧情解锁 >", "< レーダー+強制解放 >", "< Radar + Unlock >");
+                            vcol = 0xFFFFD874u;
+                        }
                         break;
                     case 7:
-                        label = "EX Boss形态";
-                        if (assist_cfg.ex_boss_tier < 0) { val_str = "< 自动 (按存档) >"; vcol = 0xFF98A8C0u; }
-                        else {
-                            static const char* kTierNames[4] = {"V1 (初遇)", "V2 (强化)", "V3 (EX)", "SP (最强)"};
-                            val_str = std::string("< ") + kTierNames[std::clamp(assist_cfg.ex_boss_tier, 0, 3)] + " >";
+                        label = tr("EX Boss形态", "EXボス段階", "EX Tier");
+                        if (assist_cfg.ex_boss_tier < 0) {
+                            val_str = tr("< 自动 (按存档) >", "< 自動 (進行度) >", "< Auto (Save) >");
+                            vcol = 0xFF98A8C0u;
+                        } else {
+                            static const char* kTierZh[4] = {"V1 (初遇)", "V2 (强化)", "V3 (EX)", "SP (最强)"};
+                            static const char* kTierJp[4] = {"V1 (初回)", "V2 (強化)", "V3 (EX)", "SP (最強)"};
+                            static const char* kTierEn[4] = {"V1 (Base)", "V2 (Beta)", "V3 (EX)", "SP (Max)"};
+                            int tidx = std::clamp(assist_cfg.ex_boss_tier, 0, 3);
+                            val_str = std::string("< ") + tr(kTierZh[tidx], kTierJp[tidx], kTierEn[tidx]) + " >";
                             vcol = 0xFFFFD874u;
                         }
                         break;
                     case 8:
-                        label = "金钱倍率";
-                        val_str = (assist_cfg.zenny_rate_pct == 100) ? "< 100% (原版) >" : ("< " + std::to_string(assist_cfg.zenny_rate_pct) + "% >");
+                        label = tr("金钱倍率", "ゼニー倍率", "Zenny Rate");
+                        val_str = (assist_cfg.zenny_rate_pct == 100)
+                            ? tr("< 100% (原版) >", "< 100% (標準) >", "< 100% (Default) >")
+                            : ("< " + std::to_string(assist_cfg.zenny_rate_pct) + "% >");
                         vcol = (assist_cfg.zenny_rate_pct == 100) ? 0xFF98A8C0u : 0xFFFFD874u;
                         break;
                     case 9:
-                        label = "跑步速度";
-                        val_str = (assist_cfg.run_speed_pct == 100) ? "< 100% (原版) >" : ("< " + std::to_string(assist_cfg.run_speed_pct) + "% >");
+                        label = tr("跑步速度", "移動速度", "Run Speed");
+                        val_str = (assist_cfg.run_speed_pct == 100)
+                            ? tr("< 100% (原版) >", "< 100% (標準) >", "< 100% (Default) >")
+                            : ("< " + std::to_string(assist_cfg.run_speed_pct) + "% >");
                         vcol = (assist_cfg.run_speed_pct == 100) ? 0xFF98A8C0u : 0xFF88FFAAu;
                         break;
                     case 10:
-                        label = "战后自动满血";
-                        val_str = assist_cfg.auto_full_hp ? "< 开启 >" : "< 关闭 >";
+                        label = tr("战后自动满血", "戦闘後全回復", "Full HP");
+                        val_str = assist_cfg.auto_full_hp ? tr("< 开启 >", "< ON >", "< ON >") : tr("< 关闭 >", "< OFF >", "< OFF >");
                         vcol = assist_cfg.auto_full_hp ? 0xFF88FFAAu : 0xFF98A8C0u;
                         break;
                     case 11:
-                        label = "必定逃跑成功";
-                        val_str = assist_cfg.always_escape ? "< 开启 >" : "< 关闭 >";
+                        label = tr("必定逃跑成功", "必ず逃走", "Always Run");
+                        val_str = assist_cfg.always_escape ? tr("< 开启 >", "< ON >", "< ON >") : tr("< 关闭 >", "< OFF >", "< OFF >");
                         vcol = assist_cfg.always_escape ? 0xFF88FFAAu : 0xFF98A8C0u;
                         break;
                     case 12:
-                        label = "自定义槽加速";
-                        val_str = (assist_cfg.custom_gauge_pct == 100) ? "< 100% (原版) >" : ("< " + std::to_string(assist_cfg.custom_gauge_pct) + "% >");
+                        label = tr("自定义槽加速", "カスタム速度", "Cust Gauge");
+                        val_str = (assist_cfg.custom_gauge_pct == 100)
+                            ? tr("< 100% (原版) >", "< 100% (標準) >", "< 100% (Default) >")
+                            : ("< " + std::to_string(assist_cfg.custom_gauge_pct) + "% >");
                         vcol = (assist_cfg.custom_gauge_pct == 100) ? 0xFF98A8C0u : 0xFF74D8FFu;
                         break;
                     case 13:
-                        label = "芯片掉率/评价";
-                        if (assist_cfg.drop_rank_mode == 0) { val_str = "< 原版 >"; vcol = 0xFF98A8C0u; }
-                        else if (assist_cfg.drop_rank_mode == 1) { val_str = "< 必掉芯片 >"; vcol = 0xFF88FFAAu; }
-                        else { val_str = "< 强制S级+必掉 >"; vcol = 0xFFFFD874u; }
+                        label = tr("芯片掉率/评价", "ドロップ評価", "Chip Drops");
+                        if (assist_cfg.drop_rank_mode == 0) {
+                            val_str = tr("< 原版 >", "< 標準 >", "< Default >");
+                            vcol = 0xFF98A8C0u;
+                        } else if (assist_cfg.drop_rank_mode == 1) {
+                            val_str = tr("< 必掉芯片 >", "< 必ずチップ >", "< Always Chip >");
+                            vcol = 0xFF88FFAAu;
+                        } else {
+                            val_str = tr("< 强制S级+必掉 >", "< Sランク+チップ >", "< S-Rank + Chip >");
+                            vcol = 0xFFFFD874u;
+                        }
                         break;
                     case 14:
-                        label = "辅助角标提示";
-                        val_str = assist_cfg.show_assist_hud ? "< 开启 >" : "< 关闭 >";
+                        label = tr("辅助角标提示", "アシストHUD", "Assist HUD");
+                        val_str = assist_cfg.show_assist_hud ? tr("< 开启 >", "< ON >", "< ON >") : tr("< 关闭 >", "< OFF >", "< OFF >");
                         vcol = assist_cfg.show_assist_hud ? 0xFF88FFAAu : 0xFF98A8C0u;
                         break;
                     case 15:
-                        val_str = "[ 全部恢复原版默认 ]";
+                        val_str = tr("[ 全部恢复原版默认 ]", "[ 全て初期設定に戻す ]", "[ Reset All to Default ]");
                         vcol = is_sel ? 0xFFFFD866u : 0xFFC8D8F8u;
                         centered = true;
                         break;
                     case 16:
-                        val_str = "[ 返回主设置菜单 ]";
+                        val_str = tr("[ 返回主设置菜单 ]", "[ メイン設定に戻る ]", "[ Back to Settings ]");
                         vcol = is_sel ? 0xFF88FFAAu : 0xFFC8D8F8u;
                         centered = true;
                         break;
@@ -5636,54 +5761,63 @@ struct UiInputManager {
             }
 
             if (r == 0) {
-                ui_draw_text("联机对战", 8, ry + 12, is_sel ? 0xFFFFFFFFu : 0xFFFFE484u);
+                ui_draw_text(tr("联机对战", "通信対戦", "NetBattle"), 8, ry + 12, is_sel ? 0xFFFFFFFFu : 0xFFFFE484u);
                 std::string pstr;
                 uint32_t pcol = 0xFFFFD874u;
                 if (g_pvp.active()) {
                     pstr = g_pvp.match_started()
-                        ? ("[ 退出对战 #" + std::to_string(g_pvp.room_id()) + " ]")
-                        : ("[ 取消等待 #" + std::to_string(g_pvp.room_id()) + " ]");
+                        ? (std::string(tr("[ 退出对战 #", "[ 対戦退出 #", "[ Leave Match #")) + std::to_string(g_pvp.room_id()) + " ]")
+                        : (std::string(tr("[ 取消等待 #", "[ 待機取消 #", "[ Cancel Room #")) + std::to_string(g_pvp.room_id()) + " ]");
                     pcol = 0xFF88FFAAu;
                 } else if (pvp_menu_choice == 0) {
-                    pstr = "< 创建对战房间 >";
+                    pstr = tr("< 创建对战房间 >", "< 対戦部屋を作成 >", "< Create PvP Room >");
                 } else if (pvp_menu_choice == 1) {
-                    pstr = "< 快速加入配对 >";
+                    pstr = tr("< 快速加入配对 >", "< クイック対戦 >", "< Quick Match >");
                 } else if (static_cast<size_t>(pvp_menu_choice - 2) < overlay_open_rooms.size()) {
                     const auto& rm = overlay_open_rooms[static_cast<size_t>(pvp_menu_choice - 2)];
-                    std::string tag = (rm.match_format == pvp::PVP_FORMAT_TRIPLE) ? "[3战]" : "[1战]";
+                    std::string tag = (rm.match_format == pvp::PVP_FORMAT_TRIPLE)
+                        ? tr("[3战]", "[BO3]", "[BO3]")
+                        : tr("[1战]", "[1戦]", "[1G]");
                     pstr = "< " + tag + "#" + std::to_string(rm.room_id) + " " + rm.host + " >";
                     pcol = 0xFF74D8FFu;
                 } else {
-                    pstr = "< 快速加入配对 >";
+                    pstr = tr("< 快速加入配对 >", "< クイック対戦 >", "< Quick Match >");
                 }
-                ui_draw_text(pstr, 84, ry + 12, pcol);
+                int px = std::max(76, std::min(84, 228 - measure_ui_text(pstr)));
+                ui_draw_text(pstr, px, ry + 12, pcol);
             } else if (r == 1) {
-                ui_draw_text("对战赛制", 8, ry + 12, is_sel ? 0xFFFFFFFFu : 0xFFD0DCF0u);
+                ui_draw_text(tr("对战赛制", "対戦形式", "PvP Format"), 8, ry + 12, is_sel ? 0xFFFFFFFFu : 0xFFD0DCF0u);
                 std::string fstr;
                 uint32_t fcol = 0xFF88FFAAu;
                 if (g_pvp.active()) {
                     bool is_bo3 = g_pvp.is_triple_battle();
-                    fstr = is_bo3 ? "三回战 (BO3·三局两胜)" : "一回战 (Single)";
+                    fstr = is_bo3
+                        ? tr("三回战 (BO3·三局两胜)", "トリプル (BO3)", "Triple Battle (BO3)")
+                        : tr("一回战 (Single)", "シングルバトル", "Single Battle");
                     fcol = is_bo3 ? 0xFFFFD874u : 0xFF88FFAAu;
                 } else {
-                    fstr = pvp_bo3_mode ? "< 三回战 (BO3·三局两胜) >" : "< 一回战 (Single) >";
+                    fstr = pvp_bo3_mode
+                        ? tr("< 三回战 (BO3·三局两胜) >", "< トリプル (BO3) >", "< Triple (BO3) >")
+                        : tr("< 一回战 (Single) >", "< シングルバトル >", "< Single Battle >");
                     fcol = pvp_bo3_mode ? 0xFFFFD874u : 0xFF88FFAAu;
                 }
                 int fx = std::max(64, std::min(84, 228 - measure_ui_text(fstr)));
                 ui_draw_text(fstr, fx, ry + 12, fcol);
             } else if (r == 2) {
-                ui_draw_text("服务器地址", 8, ry + 12, is_sel ? 0xFFFFFFFFu : 0xFFD0DCF0u);
+                ui_draw_text(tr("服务器地址", "サーバー", "Server"), 8, ry + 12, is_sel ? 0xFFFFFFFFu : 0xFFD0DCF0u);
                 std::string disp_srv = server_url;
                 if (disp_srv.size() > 21) disp_srv = disp_srv.substr(0, 20) + "..";
                 std::string ustr = "[" + disp_srv + "]";
                 ui_draw_text(ustr, 76, ry + 12, is_sel ? 0xFF88EEFFu : 0xFF74D8FFu);
             } else if (r == 3) {
-                ui_draw_text("玩家昵称", 8, ry + 12, is_sel ? 0xFFFFFFFFu : 0xFFD0DCF0u);
+                ui_draw_text(tr("玩家昵称", "名前", "Nickname"), 8, ry + 12, is_sel ? 0xFFFFFFFFu : 0xFFD0DCF0u);
                 std::string nstr = "[" + player_name + "]";
                 ui_draw_text(nstr, 84, ry + 12, is_sel ? 0xFFFFEC88u : 0xFF88FFAAu);
             } else if (r == 4) {
-                ui_draw_text("通信模式", 8, ry + 12, is_sel ? 0xFFFFFFFFu : 0xFFD0DCF0u);
-                std::string nstr = online_mode ? "< 在线服务器 >" : "< 本地离线模拟 >";
+                ui_draw_text(tr("通信模式", "通信モード", "Network"), 8, ry + 12, is_sel ? 0xFFFFFFFFu : 0xFFD0DCF0u);
+                std::string nstr = online_mode
+                    ? tr("< 在线服务器 >", "< オンライン >", "< Online Server >")
+                    : tr("< 本地离线模拟 >", "< オフライン模擬 >", "< Offline Sim >");
                 ui_draw_text(nstr, 86, ry + 12, online_mode ? 0xFF74D8FFu : 0xFF98A8C0u);
             } else if (r == 5) {
                 int vol = 100;
@@ -5693,11 +5827,14 @@ struct UiInputManager {
                     vol = g_audio.master_volume;
                     muted = g_audio.muted;
                 }
-                ui_draw_text("主音量", 8, ry + 12, is_sel ? 0xFFFFFFFFu : 0xFFD0DCF0u);
-                std::string vstr = muted ? ("< 静音 (" + std::to_string(vol) + "%) >") : ("< " + std::to_string(vol) + "% >");
-                ui_draw_text(vstr, 102, ry + 12, muted ? 0xFFFF8888u : 0xFF88FFAAu);
+                ui_draw_text(tr("主音量", "音量", "Volume"), 8, ry + 12, is_sel ? 0xFFFFFFFFu : 0xFFD0DCF0u);
+                std::string vstr = muted
+                    ? (std::string(tr("< 静音 (", "< ミュート (", "< Muted (")) + std::to_string(vol) + "%) >")
+                    : ("< " + std::to_string(vol) + "% >");
+                int vx = std::max(84, std::min(102, 228 - measure_ui_text(vstr)));
+                ui_draw_text(vstr, vx, ry + 12, muted ? 0xFFFF8888u : 0xFF88FFAAu);
             } else if (r == 6) {
-                ui_draw_text("音乐音源", 8, ry + 12, is_sel ? 0xFFFFFFFFu : 0xFFD0DCF0u);
+                ui_draw_text(tr("音乐音源", "音源方式", "Audio Synth"), 8, ry + 12, is_sel ? 0xFFFFFFFFu : 0xFFD0DCF0u);
                 int total = g_audio.total_synth_choices();
                 bool sf2_on = g_audio.is_sf2_mode();
                 std::string dname = g_audio.current_synth_display_name();
@@ -5708,20 +5845,24 @@ struct UiInputManager {
                 } else {
                     astr = dname;
                 }
-                int ax = std::max(64, std::min(84, 228 - measure_ui_text(astr)));
+                int ax = std::max(78, std::min(84, 228 - measure_ui_text(astr)));
                 ui_draw_text(astr, ax, ry + 12, sf2_on ? 0xFF88FFAAu : 0xFFFFD874u);
             } else if (r == 7) {
-                ui_draw_text("帧率模式", 8, ry + 12, is_sel ? 0xFFFFFFFFu : 0xFFD0DCF0u);
-                std::string fstr = high_fps_mode ? "< 60 FPS 丝滑插值 >" : "< 15 FPS 原版帧率 >";
+                ui_draw_text(tr("帧率模式", "FPS設定", "Frame Rate"), 8, ry + 12, is_sel ? 0xFFFFFFFFu : 0xFFD0DCF0u);
+                std::string fstr = high_fps_mode
+                    ? tr("< 60 FPS 丝滑插值 >", "< 60 FPS (補間) >", "< 60 FPS (Smooth) >")
+                    : tr("< 15 FPS 原版帧率 >", "< 15 FPS (標準) >", "< 15 FPS (Orig) >");
                 ui_draw_text(fstr, 84, ry + 12, high_fps_mode ? 0xFF88FFAAu : 0xFFFFD874u);
             } else if (r == 8) {
-                ui_draw_text("字体模式", 8, ry + 12, is_sel ? 0xFFFFFFFFu : 0xFFD0DCF0u);
-                std::string fmstr = hd_font_mode ? "< 高清平滑 (HD) >" : "< 原版像素 (12px) >";
+                ui_draw_text(tr("字体模式", "フォント方式", "Font Mode"), 8, ry + 12, is_sel ? 0xFFFFFFFFu : 0xFFD0DCF0u);
+                std::string fmstr = hd_font_mode
+                    ? tr("< 高清平滑 (HD) >", "< HD滑らか >", "< HD Smooth >")
+                    : tr("< 原版像素 (12px) >", "< ドット (12px) >", "< Pixel (12px) >");
                 ui_draw_text(fmstr, 84, ry + 12, hd_font_mode ? 0xFF74D8FFu : 0xFFFFD874u);
             } else if (r == 9) {
-                ui_draw_text("当前字体", 8, ry + 12, is_sel ? 0xFFFFFFFFu : 0xFFD0DCF0u);
+                ui_draw_text(tr("当前字体", "使用フォント", "Active Font"), 8, ry + 12, is_sel ? 0xFFFFFFFFu : 0xFFD0DCF0u);
                 size_t cnt = g_ft.selectable_font_count(hd_font_mode);
-                std::string dname = g_ft.current_font_display_name(hd_font_mode);
+                std::string dname = g_ft.current_font_display_name(hd_font_mode, lang);
                 std::string fstr;
                 if (cnt > 1) {
                     size_t pos = g_ft.current_selectable_pos(hd_font_mode) + 1;
@@ -5729,48 +5870,52 @@ struct UiInputManager {
                 } else {
                     fstr = dname;
                 }
-                int fx = std::max(68, std::min(84, 228 - measure_ui_text(fstr)));
+                int fx = std::max(78, std::min(84, 228 - measure_ui_text(fstr)));
                 ui_draw_text(fstr, fx, ry + 12, hd_font_mode ? 0xFF88EEFFu : 0xFFFFE088u);
             } else if (r == 10) {
-                ui_draw_text("底部软键栏", 8, ry + 12, is_sel ? 0xFFFFFFFFu : 0xFFD0DCF0u);
-                std::string sstr = show_softkey_bar ? "< 开启 >" : "< 关闭 >";
+                ui_draw_text(tr("底部软键栏", "ソフトキー欄", "Softkey Bar"), 8, ry + 12, is_sel ? 0xFFFFFFFFu : 0xFFD0DCF0u);
+                std::string sstr = show_softkey_bar
+                    ? tr("< 开启 >", "< ON >", "< ON >")
+                    : tr("< 关闭 >", "< OFF >", "< OFF >");
                 ui_draw_text(sstr, 110, ry + 12, show_softkey_bar ? 0xFF88FFAAu : 0xFF98A8C0u);
             } else if (r == 11) {
                 if (is_en_rom) {
-                    ui_draw_text("当前语言", 8, ry + 12, is_sel ? 0xFFFFFFFFu : 0xFFD0DCF0u);
-                    ui_draw_text("English (粉丝英化版 ROM)", 84, ry + 12, 0xFF74D8FFu);
+                    ui_draw_text("Language", 8, ry + 12, is_sel ? 0xFFFFFFFFu : 0xFFD0DCF0u);
+                    ui_draw_text("English (Fan EN ROM)", 84, ry + 12, 0xFF74D8FFu);
                 } else {
-                    ui_draw_text("语言/汉化", 8, ry + 12, is_sel ? 0xFFFFFFFFu : 0xFFD0DCF0u);
+                    ui_draw_text(tr("语言/汉化", "言語設定", "Language"), 8, ry + 12, is_sel ? 0xFFFFFFFFu : 0xFFD0DCF0u);
                     std::string lstr;
                     uint32_t lcol = 0xFF98A8C0u;
                     if (lang_mode == loc::LangMode::Orig) {
-                        lstr = "< 日文原版 (JP) >";
+                        lstr = tr("< 日文原版 (JP) >", "< 日本語 (JP) >", "< Japanese (JP) >");
                         lcol = 0xFF98A8C0u;
                     } else if (g_loc.has_loaded_pack() && g_loc.translated_count() > 0) {
-                        lstr = "< 简体中文 (" + std::to_string(g_loc.translated_count()) + "条) >";
+                        lstr = tr("< 简体中文 (", "< 中国語 (", "< Chinese (") + std::to_string(g_loc.translated_count()) + tr("条) >", "件) >", ") >");
                         lcol = 0xFF88FFAAu;
                     } else {
-                        lstr = "< 简体中文 (未放字表) >";
+                        lstr = tr("< 简体中文 (未放字表) >", "< 日本語 (翻訳なし) >", "< No ZH Pack >");
                         lcol = 0xFFFFD874u;
                     }
                     ui_draw_text(lstr, 84, ry + 12, lcol);
                 }
             } else if (r == ASSIST_ROW_IDX) {
-                ui_draw_text("减负辅助", 8, ry + 12, is_sel ? 0xFFFFFFFFu : 0xFFFFE484u);
+                ui_draw_text(tr("减负辅助", "アシスト", "Assist"), 8, ry + 12, is_sel ? 0xFFFFFFFFu : 0xFFFFE484u);
                 int cnt = assist_cfg.active_cheat_count();
                 std::string astr = (cnt > 0)
-                    ? ("[ 进入设置 (已开" + std::to_string(cnt) + "项) > ]")
-                    : "[ 进入减负与作弊设置 > ]";
+                    ? (std::string(tr("[ 进入设置 (已开", "[ 設定を開く (", "[ Open Assist (")) + std::to_string(cnt) + tr("项) > ]", "件ON) > ]", " ON) > ]"))
+                    : tr("[ 进入减负与作弊设置 > ]", "[ アシスト設定を開く > ]", "[ Assist & Cheats > ]");
                 uint32_t acol = (cnt > 0) ? 0xFFFFD874u : 0xFF74D8FFu;
                 ui_draw_text(astr, 84, ry + 12, acol);
             } else if (r == SAVE_ROW_IDX) {
-                ui_draw_text("存档管理", 8, ry + 12, is_sel ? 0xFFFFFFFFu : 0xFFFFE484u);
-                std::string sstr = auto_save_enabled ? "[ 自动存档:开 / 读档 > ]" : "[ 自动存档:关 / 读档 > ]";
+                ui_draw_text(tr("存档管理", "セーブ管理", "Save Data"), 8, ry + 12, is_sel ? 0xFFFFFFFFu : 0xFFFFE484u);
+                std::string sstr = auto_save_enabled
+                    ? tr("[ 自动存档:开 / 读档 > ]", "[ 自動:ON / ロード > ]", "[ Auto:ON / Load > ]")
+                    : tr("[ 自动存档:关 / 读档 > ]", "[ 自動:OFF / ロード > ]", "[ Auto:OFF / Load > ]");
                 uint32_t scol = auto_save_enabled ? 0xFF74D8FFu : 0xFF98A8C0u;
                 ui_draw_text(sstr, 84, ry + 12, scol);
             } else if (r >= BIND_START_ROW && r < BIND_END_ROW) {
                 int bi = r - BIND_START_ROW;
-                ui_draw_text(binds[bi].label_zh, 8, ry + 12, is_sel ? 0xFFFFFFFFu : 0xFFD0DCF0u);
+                ui_draw_text(binds[bi].label(lang), 8, ry + 12, is_sel ? 0xFFFFFFFFu : 0xFFD0DCF0u);
                 std::string cols[3] = {
                     short_key_name(binds[bi].keys[0]),
                     short_key_name(binds[bi].keys[1]),
@@ -5789,13 +5934,13 @@ struct UiInputManager {
                     ui_draw_text(cols[c], cx[c] + (cw[c] - tw) / 2, ry + 12, tcol);
                 }
             } else if (r == BIND_END_ROW) {
-                std::string lbl = "[ 恢复默认按键配置 ]";
+                std::string lbl = tr("[ 恢复默认按键配置 ]", "[ キー設定を初期化 ]", "[ Reset Controls to Default ]");
                 ui_draw_text(lbl, 120 - measure_ui_text(lbl) / 2, ry + 12, is_sel ? 0xFFFFD866u : 0xFFC8D8F8u);
             } else if (r == BIND_END_ROW + 1) {
-                std::string lbl = "[ 返回游戏 (Resume) ]";
+                std::string lbl = tr("[ 返回游戏 (Resume) ]", "[ ゲームに戻る (Resume) ]", "[ Resume Game ]");
                 ui_draw_text(lbl, 120 - measure_ui_text(lbl) / 2, ry + 12, is_sel ? 0xFF88FFAAu : 0xFFC8D8F8u);
             } else if (r == BIND_END_ROW + 2) {
-                std::string lbl = "[ 保存进度并退出 ]";
+                std::string lbl = tr("[ 保存进度并退出 ]", "[ セーブして終了 ]", "[ Save & Quit ]");
                 ui_draw_text(lbl, 120 - measure_ui_text(lbl) / 2, ry + 12, is_sel ? 0xFFFF8888u : 0xFFE8B8B8u);
             }
         }
@@ -5808,32 +5953,37 @@ struct UiInputManager {
                 const bool sel_auto = (overlay_sel_row == 1);
                 const SaveSlotSummary& sel_sum = sel_auto ? page2_auto : page2_manual;
                 const SaveSlotSummary& other_sum = sel_auto ? page2_manual : page2_auto;
-                std::string hdr = sel_auto ? "自动存档 (切图自动记录)" : "手动存档 (菜单手动保存)";
+                std::string hdr = sel_auto
+                    ? tr("自动存档 (切图自动记录)", "自動セーブ (エリア切替時)", "Auto-Save (on map change)")
+                    : tr("手动存档 (菜单手动保存)", "手動セーブ (PETメニュー)", "Manual Save (PET menu)");
                 ui_draw_text(hdr, 12, 129, sel_auto ? 0xFF74D8FFu : 0xFFFFD874u);
                 bool show_latest = sel_sum.exists && other_sum.exists && sel_sum.timestamp > 0 &&
                                    (sel_sum.timestamp > other_sum.timestamp ||
                                     (sel_sum.timestamp == other_sum.timestamp && sel_auto));
                 if (show_latest) {
-                    std::string tag = "[最新]";
+                    std::string tag = tr("[最新]", "[最新]", "[NEW]");
                     ui_draw_text(tag, 224 - measure_ui_text(tag), 129, 0xFF88FFAAu);
                 }
                 if (sel_sum.exists) {
-                    std::string loc_line = truncate_fit("进度: 第" + std::to_string(sel_sum.sina_no) + "章  " + sel_sum.location_name, 212);
+                    std::string loc_line = truncate_fit(
+                        std::string(tr("进度: ", "進行: ", "Area: ")) + fmt_chapter(sel_sum.sina_no) + "  " + sel_sum.location_name, 212);
                     std::string stat_line = "HP: " + std::to_string(sel_sum.now_hp) + "/" + std::to_string(sel_sum.max_hp) +
                                             "   Zenny: " + std::to_string(sel_sum.zenny) + "Z";
-                    std::string time_line = "保存时间: " + format_save_timestamp(sel_sum.timestamp);
+                    std::string time_line = std::string(tr("保存时间: ", "保存日時: ", "Saved: ")) + format_save_timestamp(sel_sum.timestamp);
                     ui_draw_text(loc_line, 12, 147, 0xFFE8F0FFu);
                     ui_draw_text(stat_line, 12, 165, 0xFFB8D4F8u);
                     ui_draw_text(time_line, 12, 183, 0xFF90A8C8u);
                 } else {
-                    ui_draw_text("状态: 尚未创建存档", 12, 152, 0xFF98A8C0u);
-                    ui_draw_text(sel_auto ? "开启自动存档并在场景切换时自动记录" : "请在游戏中打开PET菜单手动存档",
+                    ui_draw_text(tr("状态: 尚未创建存档", "状態: セーブデータなし", "Status: Empty slot"), 12, 152, 0xFF98A8C0u);
+                    ui_draw_text(sel_auto
+                        ? tr("开启自动存档并在场景切换时自动记录", "自動セーブONでマップ切替時に保存", "Enable Auto-Save to save on map change")
+                        : tr("请在游戏中打开PET菜单手动存档", "ゲーム内のPETメニューで手動セーブ", "Save manually from the in-game PET menu"),
                                  12, 170, 0xFF788CA8u);
                 }
             } else {
-                ui_draw_text("双槽独立存档说明:", 12, 134, 0xFF74D8FFu);
-                ui_draw_text("场景/地图切换时自动存入独立自动槽位", 12, 152, 0xFFD0DCF0u);
-                ui_draw_text("不会覆盖手动存档，普通战后不自动保存", 12, 170, 0xFFA4BCE4u);
+                ui_draw_text(tr("双槽独立存档说明:", "2スロット独立セーブ:", "Dual-Slot Save Info:"), 12, 134, 0xFF74D8FFu);
+                ui_draw_text(tr("场景/地图切换时自动存入独立自动槽位", "マップ切替時に自動スロットへ保存", "Auto-saves separately on map change."), 12, 152, 0xFFD0DCF0u);
+                ui_draw_text(tr("不会覆盖手动存档，普通战后不自动保存", "手動セーブは上書きされません", "Never overwrites your manual save."), 12, 170, 0xFFA4BCE4u);
             }
         }
 
@@ -5846,57 +5996,61 @@ struct UiInputManager {
         }
 
         // Footer instructions
+        auto draw_footer_centered = [&](const char* txt, int y, uint32_t col) {
+            std::string s(txt);
+            ui_draw_text(s, std::max(2, 120 - measure_ui_text(s) / 2), y, col);
+        };
         ui_fill_rect(6, 196, 228, 1, 0xFF324672u);
         if (overlay_page == 2) {
             if (live_pvp) {
-                ui_draw_text("联机PvP期间禁用读档 | Esc/取消:返回", 10, 211, 0xFFFFB060u);
+                draw_footer_centered(tr("联机PvP期间禁用读档 | Esc/取消:返回", "PvP中はロード不可 | Esc:戻る", "Disabled in PvP | Esc: Back"), 211, 0xFFFFB060u);
             } else if (overlay_sel_row == 0) {
-                ui_draw_text("Enter/←→:开关自动存档  Esc:返回主菜单", 8, 211, 0xFF88FFAAu);
+                draw_footer_centered(tr("Enter/←→:开关自动存档  Esc:返回主菜单", "Enter/←→:自動セーブ切替  Esc:戻る", "Enter/<- ->: Toggle  Esc: Back"), 211, 0xFF88FFAAu);
             } else if (overlay_sel_row == 1 || overlay_sel_row == 2) {
-                ui_draw_text("Enter:立即读取所选存档  Esc:返回主菜单", 8, 211, 0xFF74D8FFu);
+                draw_footer_centered(tr("Enter:立即读取所选存档  Esc:返回主菜单", "Enter:選択セーブをロード  Esc:戻る", "Enter: Load Selected  Esc: Back"), 211, 0xFF74D8FFu);
             } else {
-                ui_draw_text("Enter:返回主设置菜单  Esc/取消:返回", 12, 211, 0xFFA4BCE4u);
+                draw_footer_centered(tr("Enter:返回主设置菜单  Esc/取消:返回", "Enter:メイン設定へ  Esc:戻る", "Enter: Back to Settings"), 211, 0xFFA4BCE4u);
             }
-            ui_draw_text("自动档与手动档独立存储，互不覆盖", 16, 227, 0xFF849AC0u);
+            draw_footer_centered(tr("自动档与手动档独立存储，互不覆盖", "自動・手動セーブは独立保存", "Auto & Manual saves are stored separately"), 227, 0xFF849AC0u);
         } else if (overlay_page == 1) {
             if (overlay_sel_row == 2 || overlay_sel_row == 3) {
-                ui_draw_text("Enter:手输数值  ←→:预设  (影响排行记录)", 6, 211, 0xFFFFB060u);
+                draw_footer_centered(tr("Enter:手输数值  ←→:预设  (影响排行记录)", "Enter:数値入力 ←→:切替 (ランク無効)", "Enter: Edit  <- ->: Preset (No Rank)"), 211, 0xFFFFB060u);
             } else if (overlay_sel_row == 4 || overlay_sel_row == 7 || overlay_sel_row == 8 ||
                        overlay_sel_row == 9 || overlay_sel_row == 12) {
-                ui_draw_text("Enter:手动输入数值  ←→:预设档位切换", 10, 211, 0xFF88EEFFu);
+                draw_footer_centered(tr("Enter:手动输入数值  ←→:预设档位切换", "Enter:数値入力  ←→:プリセット切替", "Enter: Custom Value  <- ->: Preset"), 211, 0xFF88EEFFu);
             } else {
-                ui_draw_text("Enter/←→:切换开关  Esc/取消:返回主菜单", 8, 211, 0xFFA4BCE4u);
+                draw_footer_centered(tr("Enter/←→:切换开关  Esc/取消:返回主菜单", "Enter/←→:切替  Esc:メインへ戻る", "Enter/<- ->: Toggle  Esc: Back"), 211, 0xFFA4BCE4u);
             }
-            ui_draw_text("联机PvP自动禁用 | F6总开关 F7炮 F8遇敌", 4, 227, 0xFF849AC0u);
+            draw_footer_centered(tr("联机PvP自动禁用 | F6总开关 F7炮 F8遇敌", "PvP中無効 | F6有効 F7砲 F8エンカ", "Off in PvP | F6:All F7:Bstr F8:Enc"), 227, 0xFF849AC0u);
         } else {
             if (overlay_sel_row == 1) {
                 if (live_pvp) {
-                    ui_draw_text("当前房间赛制已锁定 (退出房间后可修改)", 6, 211, 0xFF88FFAAu);
+                    draw_footer_centered(tr("当前房间赛制已锁定 (退出房间后可修改)", "対戦中は形式変更不可 (退出後可)", "Locked during match (leave room first)"), 211, 0xFF88FFAAu);
                 } else {
-                    ui_draw_text("←→/Enter:切换 一回战 / 三回战(BO3)", 12, 211, 0xFFFFD874u);
+                    draw_footer_centered(tr("←→/Enter:切换 一回战 / 三回战(BO3)", "←→/Enter:シングル / トリプル切替", "<- ->/Enter: Single / Triple (BO3)"), 211, 0xFFFFD874u);
                 }
             } else if (overlay_sel_row == 2) {
-                ui_draw_text("Enter:手动输入/粘贴地址  ←→:预设切换", 6, 211, 0xFF88EEFFu);
+                draw_footer_centered(tr("Enter:手动输入/粘贴地址  ←→:预设切换", "Enter:アドレス入力/貼付  ←→:切替", "Enter: Edit/Paste URL  <- ->: Preset"), 211, 0xFF88EEFFu);
             } else if (overlay_sel_row == 3) {
-                ui_draw_text("Enter:输入/粘贴昵称 (自动保存)", 14, 211, 0xFFFFEC88u);
+                draw_footer_centered(tr("Enter:输入/粘贴昵称 (自动保存)", "Enter:名前入力/貼付 (自動保存)", "Enter: Edit/Paste Nickname"), 211, 0xFFFFEC88u);
             } else if (overlay_sel_row == 6) {
-                ui_draw_text("←→/Enter:切换波表SF2/怀旧FM (即时生效)", 4, 211, 0xFF88FFAAu);
+                draw_footer_centered(tr("←→/Enter:切换波表SF2/怀旧FM (即时生效)", "←→/Enter:SF2/FM音源切替 (即時反映)", "<- ->/Enter: Switch SF2 / FM Synth"), 211, 0xFF88FFAAu);
             } else if (overlay_sel_row == 9) {
-                ui_draw_text("←→/Enter:切换当前模式字体 (即时生效)", 8, 211, 0xFF74D8FFu);
+                draw_footer_centered(tr("←→/Enter:切换当前模式字体 (即时生效)", "←→/Enter:フォント切替 (即時反映)", "<- ->/Enter: Switch Active Font"), 211, 0xFF74D8FFu);
             } else if (overlay_sel_row == ASSIST_ROW_IDX) {
-                ui_draw_text("Enter:进入百倍炮/减伤/Boss潜行等设置", 8, 211, 0xFFFFD874u);
+                draw_footer_centered(tr("Enter:进入百倍炮/减伤/Boss潜行等设置", "Enter:バスター/被ダメ/ボス設定へ", "Enter: Buster / Dmg / Boss Assist"), 211, 0xFFFFD874u);
             } else if (overlay_sel_row == SAVE_ROW_IDX) {
-                ui_draw_text("←→:开关自动存档  Enter:进入读档管理", 10, 211, 0xFF74D8FFu);
+                draw_footer_centered(tr("←→:开关自动存档  Enter:进入读档管理", "←→:自動セーブ切替  Enter:管理へ", "<- ->: Auto-Save  Enter: Save Manager"), 211, 0xFF74D8FFu);
             } else if (overlay_sel_row == 0) {
                 if (live_pvp) {
-                    ui_draw_text("Enter:立即退出房间   F1/Esc:继续对战", 10, 211, 0xFF88FFAAu);
+                    draw_footer_centered(tr("Enter:立即退出房间   F1/Esc:继续对战", "Enter:部屋を退出   F1/Esc:対戦続行", "Enter: Leave Room   F1/Esc: Resume"), 211, 0xFF88FFAAu);
                 } else {
-                    ui_draw_text("←→:建房/快速配对/选房  Enter:出发!", 12, 211, 0xFFFFE484u);
+                    draw_footer_centered(tr("←→:建房/快速配对/选房  Enter:出发!", "←→:作成/クイック/選択  Enter:決定!", "<- ->: Create/Quick/Room  Enter: Go!"), 211, 0xFFFFE484u);
                 }
             } else {
-                ui_draw_text("↑↓:选择  ←→:切换  Enter:确认/改键", 9, 211, 0xFFA4BCE4u);
+                draw_footer_centered(tr("↑↓:选择  ←→:切换  Enter:确认/改键", "↑↓:選択  ←→:切替  Enter:決定/変更", "Up/Dn:Move  <- ->:Set  Enter:OK/Bind"), 211, 0xFFA4BCE4u);
             }
-            ui_draw_text("F3帧 F4汉 F5字 F6辅 F7炮 F8遇 F11全屏", 3, 227, 0xFF849AC0u);
+            draw_footer_centered(tr("F3帧 F4汉 F5字 F6辅 F7炮 F8遇 F11全屏", "F3枠 F4言 F5字 F6補 F7砲 F8敵 F11全画", "F3:FPS F4:Lang F5:Font F6:Ast F11:Full"), 227, 0xFF849AC0u);
         }
 
         // Text / numeric input modal popup
@@ -5905,16 +6059,16 @@ struct UiInputManager {
             ui_draw_border(8, 62, 224, 106, 0xFF68B8FFu);
             std::string hdr;
             switch (overlay_text_edit_mode) {
-                case 1:  hdr = "输入服务器地址 (IP:端口)"; break;
-                case 2:  hdr = "输入联机玩家昵称"; break;
-                case 10: hdr = "输入洛克炮倍率 (1 ~ 9999)"; break;
-                case 11: hdr = "输入受伤倍率% (0无伤 ~ 500)"; break;
-                case 12: hdr = "输入遇敌率% (0~10000)"; break;
-                case 13: hdr = "输入EX Boss形态 (-1自动 / 0~3)"; break;
-                case 14: hdr = "输入金钱倍率% (0 ~ 10000)"; break;
-                case 15: hdr = "输入跑步速度% (50 ~ 500)"; break;
-                case 16: hdr = "输入自定义槽速度% (50 ~ 10000)"; break;
-                default: hdr = "输入数值"; break;
+                case 1:  hdr = tr("输入服务器地址 (IP:端口)", "サーバーアドレス (IP:ポート)", "Server Address (host:port)"); break;
+                case 2:  hdr = tr("输入联机玩家昵称", "プレイヤー名を入力", "Enter Player Nickname"); break;
+                case 10: hdr = tr("输入洛克炮倍率 (1 ~ 9999)", "バスター倍率 (1 ~ 9999)", "Buster Multiplier (1 - 9999)"); break;
+                case 11: hdr = tr("输入受伤倍率% (0无伤 ~ 500)", "被ダメ倍率% (0無敵 ~ 500)", "Damage Taken % (0 - 500)"); break;
+                case 12: hdr = tr("输入遇敌率% (0~10000)", "エンカウント率% (0 ~ 10000)", "Encounter Rate % (0 - 10000)"); break;
+                case 13: hdr = tr("输入EX Boss形态 (-1自动 / 0~3)", "EXボス段階 (-1自動 / 0~3)", "EX Boss Tier (-1 Auto / 0-3)"); break;
+                case 14: hdr = tr("输入金钱倍率% (0 ~ 10000)", "ゼニー倍率% (0 ~ 10000)", "Zenny Multiplier % (0 - 10000)"); break;
+                case 15: hdr = tr("输入跑步速度% (50 ~ 500)", "移動速度% (50 ~ 500)", "Run Speed % (50 - 500)"); break;
+                case 16: hdr = tr("输入自定义槽速度% (50 ~ 10000)", "カスタム速度% (50 ~ 10000)", "Custom Gauge % (50 - 10000)"); break;
+                default: hdr = tr("输入数值", "数値を入力", "Enter Value"); break;
             }
             ui_draw_text(hdr, 120 - measure_ui_text(hdr) / 2, 82, 0xFFFFE070u);
 
@@ -5927,9 +6081,9 @@ struct UiInputManager {
             ui_draw_text(cursor_txt, 22, 111, 0xFFFFFFFFu);
 
             std::string h1 = (overlay_text_edit_mode >= 10)
-                ? "请直接输入数字 (支持 Ctrl+V 粘贴)"
-                : "支持直接打字或 Ctrl+V 粘贴剪贴板";
-            std::string h2 = "Enter:保存  Bksp:退格  Esc:取消";
+                ? tr("请直接输入数字 (支持 Ctrl+V 粘贴)", "数字を入力 (Ctrl+Vで貼付可)", "Type digits (Ctrl+V to paste)")
+                : tr("支持直接打字或 Ctrl+V 粘贴剪贴板", "直接入力またはCtrl+Vで貼付可", "Type text or Ctrl+V to paste");
+            std::string h2 = tr("Enter:保存  Bksp:退格  Esc:取消", "Enter:保存  Bksp:削除  Esc:取消", "Enter:Save  Bksp:Del  Esc:Cancel");
             ui_draw_text(h1, 120 - measure_ui_text(h1) / 2, 136, 0xFF88CCFFu);
             ui_draw_text(h2, 120 - measure_ui_text(h2) / 2, 155, 0xFFA0B8E0u);
         }
@@ -5940,9 +6094,9 @@ struct UiInputManager {
             int bi = overlay_sel_row - BIND_START_ROW;
             ui_fill_rect(12, 72, 216, 86, 0xF4101830u);
             ui_draw_border(12, 72, 216, 86, 0xFFFFD24Cu);
-            std::string p1 = std::string("正在设置: ") + binds[bi].label_zh;
-            std::string p2 = "请按下键盘按键或手柄按钮...";
-            std::string p3 = "Esc:取消   Backspace:清空槽位";
+            std::string p1 = std::string(tr("正在设置: ", "キー設定: ", "Binding: ")) + binds[bi].label(lang);
+            std::string p2 = tr("请按下键盘按键或手柄按钮...", "キーまたはパッドボタンを押す...", "Press any key or gamepad button...");
+            std::string p3 = tr("Esc:取消   Backspace:清空槽位", "Esc:取消   Backspace:解除", "Esc: Cancel   Backspace: Clear");
             ui_draw_text(p1, 120 - measure_ui_text(p1) / 2, 95,  0xFFFFE070u);
             ui_draw_text(p2, 120 - measure_ui_text(p2) / 2, 118, 0xFFFFFFFFu);
             ui_draw_text(p3, 120 - measure_ui_text(p3) / 2, 142, 0xFFA0B8E0u);
@@ -5970,13 +6124,13 @@ struct UiInputManager {
             poll_async_probe();
             maybe_periodic_room_refresh();
             if (g_pvp.poll_udp()) {
-                show_toast("对战配对成功! VS " + g_pvp.opponent_name(), 150);
+                show_toast(std::string(tr("对战配对成功! VS ", "マッチング成立! VS ", "Match found! VS ")) + g_pvp.opponent_name(), 150);
                 close_overlay();
                 break;
             }
             if (g_pvp.active() && !g_pvp.match_started() && g_pvp.peer_disconnected()) {
                 g_pvp.close_udp();
-                show_toast("房间已超时或对手已离开", 150);
+                show_toast(tr("房间已超时或对手已离开", "部屋タイムアウト/相手退出", "Room timed out or peer left"), 150);
             }
             SDL_Event ev;
             while (SDL_PollEvent(&ev)) {
@@ -6757,8 +6911,9 @@ int DojaRuntime::take_cli_pvp_action(uint32_t& room_id_out) {
         g_pvp.set_preferred_format(use_bo3 ? pvp::PVP_FORMAT_TRIPLE : pvp::PVP_FORMAT_SINGLE);
         if (g_pvp.create_room(g_ui.server_url, pvp_uid, g_ui.player_name, gm)) {
             room_id_out = g_pvp.room_id();
-            std::string fmt_tag = g_pvp.is_triple_battle() ? " [三回战]" : "";
-            g_ui.show_toast("已创建房间 #" + std::to_string(room_id_out) + fmt_tag + " 等待加入...", 180);
+            std::string fmt_tag = g_pvp.is_triple_battle() ? g_ui.tr(" [三回战]", " [BO3]", " [BO3]") : "";
+            g_ui.show_toast(std::string(g_ui.tr("已创建房间 #", "部屋作成 #", "Created Room #")) + std::to_string(room_id_out) + fmt_tag +
+                            g_ui.tr(" 等待加入...", " 相手待機中...", " waiting..."), 180);
             return 1;
         }
         return -1;
@@ -6767,7 +6922,7 @@ int DojaRuntime::take_cli_pvp_action(uint32_t& room_id_out) {
         if (g_pvp.join_room(g_ui.server_url, g_ui.cli_pvp_room_id, pvp_uid, g_ui.player_name, gm)) {
             g_ui.cli_pvp_mode = 0;
             room_id_out = g_pvp.room_id();
-            g_ui.show_toast("已加入 #" + std::to_string(room_id_out) + " VS " + g_pvp.opponent_name(), 150);
+            g_ui.show_toast(std::string(g_ui.tr("已加入 #", "参加 #", "Joined #")) + std::to_string(room_id_out) + " VS " + g_pvp.opponent_name(), 150);
             return 2;
         }
         if (++g_ui.cli_pvp_join_retries > 80) {
@@ -6968,6 +7123,10 @@ void DojaRuntime::fb_draw_text(const std::string& utf8, int x, int baseline_y, u
 
 void DojaRuntime::show_ui_toast(const std::string& msg, int frames) {
     g_ui.show_toast(msg, frames);
+}
+
+UiLang DojaRuntime::ui_lang() const {
+    return g_ui.effective_ui_lang();
 }
 
 void DojaRuntime::set_config_path(const std::string& path) {
@@ -7232,15 +7391,19 @@ bool DojaRuntime::init(const std::string& jar_path, const std::string& sp_path, 
             if (g_ui.touch.enabled()) {
                 g_ui.show_toast(
                     g_ui.online_mode
-                        ? ("在线 (" + g_ui.server_url + ") | " + fps_tag + " | MENU:设置")
-                        : ("当前: " + fps_tag + " | 点 MENU 打开设置/布局"),
+                        ? (std::string(g_ui.tr("在线 (", "通信 (", "Online (")) + g_ui.server_url + ") | " + fps_tag +
+                           g_ui.tr(" | MENU:设置", " | MENU:設定", " | MENU:Opt"))
+                        : (std::string(g_ui.tr("当前: ", "現在: ", "Mode: ")) + fps_tag +
+                           g_ui.tr(" | 点 MENU 打开设置/布局", " | MENUで設定/配置", " | Tap MENU for Options")),
                     120
                 );
             } else {
                 g_ui.show_toast(
                     g_ui.online_mode
-                        ? ("在线 (" + g_ui.server_url + ") | " + fps_tag + " | F1:设置 F3:帧率")
-                        : ("当前: " + fps_tag + " | F1:设置  F3:切换60/15帧"),
+                        ? (std::string(g_ui.tr("在线 (", "通信 (", "Online (")) + g_ui.server_url + ") | " + fps_tag +
+                           g_ui.tr(" | F1:设置 F3:帧率", " | F1:設定 F3:FPS", " | F1:Menu F3:FPS"))
+                        : (std::string(g_ui.tr("当前: ", "現在: ", "Mode: ")) + fps_tag +
+                           g_ui.tr(" | F1:设置  F3:切换60/15帧", " | F1:設定  F3:60/15FPS切替", " | F1:Menu  F3:60/15 FPS")),
                     120
                 );
             }
@@ -7349,12 +7512,12 @@ std::string DojaRuntime::resolve_location_name(int32_t back_menu, int32_t map_no
         if (map_no >= 0 && static_cast<size_t>(map_no) < map_name_table_.size() && !map_name_table_[static_cast<size_t>(map_no)].empty()) {
             return map_name_table_[static_cast<size_t>(map_no)];
         }
-        return "电脑世界 #" + std::to_string(map_no);
+        return std::string(g_ui.tr("电脑世界 #", "電脳世界 #", "Cyberworld #")) + std::to_string(map_no);
     }
     if (machi_no >= 0 && static_cast<size_t>(machi_no) < machi_name_table_.size() && !machi_name_table_[static_cast<size_t>(machi_no)].empty()) {
         return machi_name_table_[static_cast<size_t>(machi_no)];
     }
-    return "现实区域 #" + std::to_string(machi_no);
+    return std::string(g_ui.tr("现实区域 #", "現実エリア #", "Real World #")) + std::to_string(machi_no);
 }
 
 SaveSlotSummary DojaRuntime::get_manual_save_summary() const {
@@ -7674,9 +7837,14 @@ int DojaRuntime::run_save_slot_chooser_modal(const SaveSlotSummary& auto_sum, co
 
         g_ui.ui_fill_rect(8, 20, 224, 20, 0xFF1A2D54u);
         g_ui.ui_draw_border(8, 20, 224, 20, 0xFF4F78C8u);
-        std::string hdr = "选择要读取的存档";
+        std::string hdr = g_ui.tr("选择要读取的存档", "ロードするセーブを選択", "Select Save Slot to Load");
         g_ui.ui_draw_text(hdr, 120 - g_ui.measure_ui_text(hdr) / 2, 34, 0xFFFFFFFFu);
 
+        const UiLang lang = g_ui.effective_ui_lang();
+        auto fmt_ch = [&](int32_t sina_no) -> std::string {
+            if (lang == UiLang::En) return "Ch." + std::to_string(sina_no);
+            return std::string("第") + std::to_string(sina_no) + (lang == UiLang::Jp ? "話" : "章");
+        };
         auto draw_slot_card = [&](int idx, int y, const SaveSlotSummary& sum, bool is_auto) {
             const bool is_sel = (sel == idx);
             uint32_t bg = is_sel ? (is_auto ? 0xFF163256u : 0xFF282B4Eu) : 0xFF0D162Au;
@@ -7687,18 +7855,21 @@ int DojaRuntime::run_save_slot_chooser_modal(const SaveSlotSummary& auto_sum, co
                 g_ui.ui_draw_border(13, y + 1, 214, 62, bd);
             }
 
-            std::string title = is_auto ? "自动存档 (AUTO)" : "手动存档 (MANUAL)";
+            std::string title = is_auto
+                ? g_ui.tr("自动存档 (AUTO)", "自動セーブ (AUTO)", "AUTO SAVE")
+                : g_ui.tr("手动存档 (MANUAL)", "手動セーブ (MANUAL)", "MANUAL SAVE");
             uint32_t tcol = is_auto ? 0xFF74D8FFu : 0xFFFFD874u;
-            g_ui.ui_draw_text((is_sel ? "▶ " : "  ") + title, 18, y + 17, tcol);
+            std::string sel_pfx = is_sel ? g_ui.tr("▶ ", "▶ ", "> ") : "  ";
+            g_ui.ui_draw_text(sel_pfx + title, 18, y + 17, tcol);
 
             bool is_newer = is_auto ? (auto_sum.timestamp >= manual_sum.timestamp)
                                     : (manual_sum.timestamp > auto_sum.timestamp);
             if (is_newer) {
-                std::string badge = "[最新]";
+                std::string badge = g_ui.tr("[最新]", "[最新]", "[NEW]");
                 g_ui.ui_draw_text(badge, 220 - g_ui.measure_ui_text(badge), y + 17, 0xFF88FFAAu);
             }
 
-            std::string loc = truncate_fit("第" + std::to_string(sum.sina_no) + "章  " + sum.location_name, 202);
+            std::string loc = truncate_fit(fmt_ch(sum.sina_no) + "  " + sum.location_name, 202);
             std::string info = "HP " + std::to_string(sum.now_hp) + "/" + std::to_string(sum.max_hp) +
                                "   " + format_save_timestamp(sum.timestamp);
             g_ui.ui_draw_text(loc, 20, y + 37, 0xFFEBF2FFu);
@@ -7708,8 +7879,8 @@ int DojaRuntime::run_save_slot_chooser_modal(const SaveSlotSummary& auto_sum, co
         draw_slot_card(0, 48, auto_sum, true);
         draw_slot_card(1, 118, manual_sum, false);
 
-        std::string f1 = "↑↓:选择  确认:读档  取消:返回标题";
-        std::string f2 = "自动档与手动档独立存储，互不覆盖";
+        std::string f1 = g_ui.tr("↑↓:选择  确认:读档  取消:返回标题", "↑↓:選択  決定:ロード  戻る:タイトル", "Up/Dn:Pick  OK:Load  Cancel:Title");
+        std::string f2 = g_ui.tr("自动档与手动档独立存储，互不覆盖", "自動・手動セーブは独立保存", "Auto & Manual saves do not overwrite");
         g_ui.ui_draw_text(f1, 120 - g_ui.measure_ui_text(f1) / 2, 198, 0xFF88EEFFu);
         g_ui.ui_draw_text(f2, 120 - g_ui.measure_ui_text(f2) / 2, 214, 0xFF889CC0u);
 
@@ -7933,7 +8104,7 @@ void DojaRuntime::poll_events() {
     if (!pvp_self_test_ && !suppress_av_ && !pvp_match_active_ &&
         g_pvp.active() && !g_pvp.match_started()) {
         if (g_pvp.poll_udp()) {
-            g_ui.show_toast("挑战者已连接! VS " + g_ui.player_name + " <-> " + g_pvp.opponent_name(), 150);
+            g_ui.show_toast(std::string(g_ui.tr("挑战者已连接! VS ", "挑戦者接続! VS ", "Challenger joined! ")) + g_ui.player_name + " vs " + g_pvp.opponent_name(), 150);
         }
     }
     if (!sdl_window_) return;
@@ -8035,7 +8206,7 @@ void DojaRuntime::poll_events() {
             if (g_ui.touch.handle_event(ev, out_w, out_h, false, td)) {
                 if (td.layout_saved) {
                     g_ui.save_config();
-                    g_ui.show_toast("触控布局已保存", 90);
+                    g_ui.show_toast(g_ui.tr("触控布局已保存", "タッチ配置を保存", "Touch layout saved"), 90);
                 }
                 if (td.has_game_tap) {
                     queue_game_touch_tap(td.game_tap_x, td.game_tap_y);
@@ -8099,14 +8270,18 @@ void DojaRuntime::poll_events() {
                         window_scale_
                     );
                     g_ui.save_config();
-                    g_ui.show_toast(g_ui.show_softkey_bar ? "底部软键栏: 开启" : "底部软键栏: 关闭");
+                    g_ui.show_toast(g_ui.show_softkey_bar
+                        ? g_ui.tr("底部软键栏: 开启", "ソフトキー欄: ON", "Softkey Bar: ON")
+                        : g_ui.tr("底部软键栏: 关闭", "ソフトキー欄: OFF", "Softkey Bar: OFF"));
                     continue;
                 }
                 if (sym == SDLK_F3) {
                     g_ui.high_fps_mode = !g_ui.high_fps_mode;
                     g_interp.reset();
                     g_ui.save_config();
-                    g_ui.show_toast(g_ui.high_fps_mode ? "帧率模式: 60 FPS (丝滑插值)" : "帧率模式: 15 FPS (原版帧率)");
+                    g_ui.show_toast(g_ui.high_fps_mode
+                        ? g_ui.tr("帧率模式: 60 FPS (丝滑插值)", "FPS: 60 FPS (補間あり)", "FPS: 60 FPS (Smooth)")
+                        : g_ui.tr("帧率模式: 15 FPS (原版帧率)", "FPS: 15 FPS (オリジナル)", "FPS: 15 FPS (Original)"));
                     continue;
                 }
                 if (sym == SDLK_F4) {
@@ -8143,7 +8318,9 @@ void DojaRuntime::poll_events() {
                         vol_now = g_audio.master_volume;
                     }
                     g_ui.save_config();
-                    g_ui.show_toast(muted_now ? "静音: 开启" : ("主音量: " + std::to_string(vol_now) + "%"));
+                    g_ui.show_toast(muted_now
+                        ? std::string(g_ui.tr("静音: 开启", "ミュート: ON", "Muted: ON"))
+                        : (std::string(g_ui.tr("主音量: ", "音量: ", "Volume: ")) + std::to_string(vol_now) + "%"));
                     continue;
                 }
                 if ((sym == SDLK_MINUS || sym == SDLK_EQUALS) && !g_ui.is_keycode_bound(sym)) {
@@ -8156,7 +8333,7 @@ void DojaRuntime::poll_events() {
                         vol_now = g_audio.master_volume;
                     }
                     g_ui.save_config();
-                    g_ui.show_toast("主音量: " + std::to_string(vol_now) + "%");
+                    g_ui.show_toast(std::string(g_ui.tr("主音量: ", "音量: ", "Volume: ")) + std::to_string(vol_now) + "%");
                     continue;
                 }
             }
@@ -8293,7 +8470,7 @@ void DojaRuntime::present_screen() {
         poll_events();
         if (g_pvp.active()) {
             if (g_pvp.poll_udp()) {
-                g_ui.show_toast("挑战者已连接! VS " + g_ui.player_name + " <-> " + g_pvp.opponent_name(), 150);
+                g_ui.show_toast(std::string(g_ui.tr("挑战者已连接! VS ", "挑戦者接続! VS ", "Challenger joined! ")) + g_ui.player_name + " vs " + g_pvp.opponent_name(), 150);
             }
             if (!g_pvp.match_started() && (frame_count_ % 120) == 0) {
                 g_pvp.send_ping();
@@ -8897,7 +9074,7 @@ Slot DojaRuntime::invoke_external(const char* cls, const char* name, const char*
         static int s_browser_launch_frame = -999;
         if (m == "launch") {
             s_browser_launch_frame = frame_count_;
-            g_ui.show_toast("已模拟访问卡普空会员站点 (点数已自动补充)", 120);
+            g_ui.show_toast(g_ui.tr("已模拟访问卡普空会员站点 (点数已自动补充)", "カプコン会員サイト模擬 (ポイント補充)", "Capcom Mobile site simulated (+pts)"), 120);
             return Slot(0);
         }
         if (m == "terminate") {
@@ -9264,7 +9441,7 @@ Slot DojaRuntime::invoke_external(const char* cls, const char* name, const char*
                 if (net::http_request_tcp(g_ui.server_url, st.method, st.url, st.req_headers, req_body, st.resp, 2500)) {
                     handled_online = true;
                 } else {
-                    g_ui.show_toast("服务器未连接，已自动回退本地模拟", 90);
+                    g_ui.show_toast(g_ui.tr("服务器未连接，已自动回退本地模拟", "サーバー未接続: オフライン模擬に切替", "Server unreachable; using offline sim"), 90);
                 }
             }
             if (!handled_online) {

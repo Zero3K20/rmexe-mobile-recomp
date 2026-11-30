@@ -1,6 +1,7 @@
 #pragma once
 
 #include "assist_config.hpp"
+#include "ui_lang.hpp"
 
 #include <cstdint>
 #include <cstring>
@@ -349,6 +350,7 @@ public:
     int fb_measure_text(const std::string& utf8) const;
     void fb_draw_text(const std::string& utf8, int x, int baseline_y, uint32_t color, bool shadow = true);
     void show_ui_toast(const std::string& msg, int frames = 90);
+    UiLang ui_lang() const;
 
 private:
     struct AudioPresenterSlot {

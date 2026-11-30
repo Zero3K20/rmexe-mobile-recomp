@@ -965,7 +965,7 @@ public:
     void set_send_legacy_build_for_test(bool v) { send_legacy_build_test_ = v; }
     const std::string& last_join_error() const { return last_join_error_; }
 
-    static bool check_server_status(const std::string& server_host_port, std::string& summary_out, int timeout_ms = 1500) {
+    static bool check_server_status(const std::string& server_host_port, int& open_rooms_out, int& active_matches_out, int timeout_ms = 1500) {
         net::HttpResponse resp;
         if (!net::http_request_tcp(server_host_port, "GET", "/pvp/status", {}, {}, resp, timeout_ms) ||
             resp.status_code != 200) {
@@ -974,7 +974,18 @@ public:
         std::string js(reinterpret_cast<const char*>(resp.body.data()), resp.body.size());
         std::string open_r = json_extract_str(js, "open_rooms");
         std::string act_m  = json_extract_str(js, "active_matches");
-        summary_out = "房间:" + (open_r.empty() ? "0" : open_r) + " 对战中:" + (act_m.empty() ? "0" : act_m);
+        open_rooms_out = open_r.empty() ? 0 : std::atoi(open_r.c_str());
+        active_matches_out = act_m.empty() ? 0 : std::atoi(act_m.c_str());
+        return true;
+    }
+
+    static bool check_server_status(const std::string& server_host_port, std::string& summary_out, int timeout_ms = 1500) {
+        int open_r = 0;
+        int act_m = 0;
+        if (!check_server_status(server_host_port, open_r, act_m, timeout_ms)) {
+            return false;
+        }
+        summary_out = "Rooms:" + std::to_string(open_r) + " Active:" + std::to_string(act_m);
         return true;
     }
 

@@ -286,12 +286,12 @@ static bool autosave_execute_load_slot(DojaRuntime& rt, Ref cp, int slot) {
     if (slot != 1 && slot != 2) return false;
     if (slot == 2) {
         if (!rt.arm_oneshot_autosave_read()) {
-            rt.show_ui_toast("暂无有效的自动存档", 90);
+            rt.show_ui_toast(ui_tr(rt.ui_lang(), "暂无有效的自动存档", "有効な自動セーブがありません", "No valid Auto-Save found"), 90);
             return false;
         }
     } else {
         if (!rt.has_manual_save()) {
-            rt.show_ui_toast("暂无有效的手动存档", 90);
+            rt.show_ui_toast(ui_tr(rt.ui_lang(), "暂无有效的手动存档", "有効な手動セーブがありません", "No valid Manual Save found"), 90);
             return false;
         }
     }
@@ -365,7 +365,9 @@ static bool autosave_execute_load_slot(DojaRuntime& rt, Ref cp, int slot) {
     rt.reset_interpolator();
     g_autosave_state.suppress_next_settle = true;
     g_autosave_state.last_settled = {};
-    rt.show_ui_toast(slot == 2 ? "已读取自动存档" : "已读取手动存档", 90);
+    rt.show_ui_toast(slot == 2
+        ? ui_tr(rt.ui_lang(), "已读取自动存档", "自動セーブをロードしました", "Loaded Auto-Save")
+        : ui_tr(rt.ui_lang(), "已读取手动存档", "手動セーブをロードしました", "Loaded Manual Save"), 90);
     return true;
 }
 
@@ -467,18 +469,27 @@ static void assist_on_frame_tick(DojaRuntime& rt, Ref cp) {
             int32_t teki_pt = 300 + navi_id * 4 + tier;
             std::string bname = assist_resolve_boss_name(rt, teki_pt, navi_id);
             bool unlocked = (cfg.show_ex_boss == 2) || cfg.wild_boss_only || (sf_app_CpCanvas_sina_no >= req_sina);
+            const UiLang lang = rt.ui_lang();
             if (unlocked) {
-                st.ex_boss_banner = "EX: " + bname + (cfg.wild_boss_only ? " [潜行锁定]" : " [可遇]");
+                st.ex_boss_banner = "EX: " + bname + (cfg.wild_boss_only
+                    ? ui_tr(lang, " [潜行锁定]", " [ボス限定]", " [Stealth]")
+                    : ui_tr(lang, " [可遇]", " [出現可]", " [Active]"));
                 st.ex_boss_color = cfg.wild_boss_only ? 0xFF74F0FFu : 0xFFFFD874u;
             } else {
-                st.ex_boss_banner = "EX: " + bname + " (第" + std::to_string(req_sina) + "章解锁)";
+                if (lang == UiLang::En) {
+                    st.ex_boss_banner = "EX: " + bname + " (Unlocks Ch." + std::to_string(req_sina) + ")";
+                } else if (lang == UiLang::Jp) {
+                    st.ex_boss_banner = "EX: " + bname + " (第" + std::to_string(req_sina) + "話解放)";
+                } else {
+                    st.ex_boss_banner = "EX: " + bname + " (第" + std::to_string(req_sina) + "章解锁)";
+                }
                 st.ex_boss_color = 0xFFD0A870u;
             }
         } else if (cfg.wild_boss_only) {
-            st.ex_boss_banner = "潜行中: 本区无野生Boss";
+            st.ex_boss_banner = ui_tr(rt.ui_lang(), "潜行中: 本区无野生Boss", "ステルス中: このエリアにボスなし", "Stealth: No wild Boss here");
             st.ex_boss_color = 0xFF74D8FFu;
         } else if (cfg.show_ex_boss > 0) {
-            st.ex_boss_banner = "EX雷达: 本区无野生Boss";
+            st.ex_boss_banner = ui_tr(rt.ui_lang(), "EX雷达: 本区无野生Boss", "EXレーダー: このエリアにボスなし", "EX Radar: No wild Boss here");
             st.ex_boss_color = 0xFF90A4C8u;
         }
     }
@@ -488,32 +499,51 @@ static void assist_on_frame_tick(DojaRuntime& rt, Ref cp) {
     bool cheat_now = cfg.has_ranking_invalidating_cheat(rt.assist_hold_key_down(), en_nat);
     int32_t cur_scene = sf_app_CpCanvas_scene;
     int32_t cur_rank_flg = sf_app_CpCanvas_rank_flg;
+    const UiLang rlang = rt.ui_lang();
 
     if (cur_rank_flg != 0) {
         if (g_assist_state.prev_rank_flg == 0) {
             g_assist_state.rank_run_tainted = cheat_now;
             if (cheat_now) {
-                rt.show_ui_toast("警告: 炮强化/减伤已开，本次排行记录无效!", 180);
+                rt.show_ui_toast(ui_tr(rlang,
+                    "警告: 炮强化/减伤已开，本次排行记录无效!",
+                    "警告: バスター/被ダメ補助ON ランク記録無効!",
+                    "Warn: Buster/Dmg Assist ON - Rank invalid!"), 180);
             }
         } else if (cheat_now && !g_assist_state.rank_run_tainted) {
             g_assist_state.rank_run_tainted = true;
-            rt.show_ui_toast("警告: 排行战启用炮强化/减伤，记录已标记无效!", 180);
+            rt.show_ui_toast(ui_tr(rlang,
+                "警告: 排行战启用炮强化/减伤，记录已标记无效!",
+                "警告: ランク戦中アシスト使用 記録無効!",
+                "Warn: Assist used - Rank run invalidated!"), 180);
         }
     } else if (cur_scene != 9 && cur_scene != 1 && cur_scene != 2) {
         g_assist_state.rank_run_tainted = false;
     }
 
     if (cur_scene == 9 && g_assist_state.prev_scene != 9 && cheat_now) {
-        rt.show_ui_toast("提示: 已开炮强化/受伤减免，病毒清扫排行记录将无效!", 180);
+        rt.show_ui_toast(ui_tr(rlang,
+            "提示: 已开炮强化/受伤减免，病毒清扫排行记录将无效!",
+            "注意: バスター/被ダメ補助ON ランク記録無効!",
+            "Note: Buster/Dmg Assist invalidates Rank!"), 180);
     } else if (cur_scene == 9 && cheat_now && !g_assist_state.prev_cheat_in_rank_scene) {
-        rt.show_ui_toast("提示: 检测到炮强化/减伤，病毒清扫排行记录将无效!", 180);
+        rt.show_ui_toast(ui_tr(rlang,
+            "提示: 检测到炮强化/减伤，病毒清扫排行记录将无效!",
+            "注意: バスター/被ダメ補助検出 ランク無効!",
+            "Note: Buster/Dmg Assist invalidates Rank!"), 180);
     }
 
     if ((cur_scene == 9 || cur_rank_flg != 0) && (cheat_now || g_assist_state.rank_run_tainted)) {
         st.ranking_warning_urgent = true;
         st.ranking_warning_banner = (cur_rank_flg != 0)
-            ? "! 炮强化/减伤已生效: 本次排行记录无效 !"
-            : "! 检测到炮强化/减伤: 排行记录将无效 !";
+            ? ui_tr(rlang,
+                "! 炮强化/减伤已生效: 本次排行记录无效 !",
+                "! アシスト有効: 今回のランク記録は無効 !",
+                "! Assist Active: Rank Record Invalid !")
+            : ui_tr(rlang,
+                "! 检测到炮强化/减伤: 排行记录将无效 !",
+                "! アシスト検出: ランク記録は無効になります !",
+                "! Assist Detected: Rank Will Not Count !");
     }
 
     g_assist_state.prev_scene = cur_scene;
@@ -733,7 +763,10 @@ static bool assist_should_force_s_rank(DojaRuntime& rt) {
 static bool assist_should_block_ranking_record(DojaRuntime& rt) {
 #ifdef HAS_SF_app_CpCanvas_rank_flg
     if (!assist_is_ranking_tainted_now(rt)) return false;
-    rt.show_ui_toast("因启用炮强化/受伤减免，本次排行成绩无效，未保存/未上传", 180);
+    rt.show_ui_toast(ui_tr(rt.ui_lang(),
+        "因启用炮强化/受伤减免，本次排行成绩无效，未保存/未上传",
+        "アシスト使用のためランク記録は無効・未保存です",
+        "Rank score invalidated by Assist (not saved)"), 180);
     return true;
 #else
     (void)rt;
@@ -744,7 +777,10 @@ static bool assist_should_block_ranking_record(DojaRuntime& rt) {
 static bool assist_should_block_ranking_upload(DojaRuntime& rt) {
 #ifdef HAS_SF_app_CpCanvas_rank_flg
     if (!assist_is_ranking_tainted_now(rt)) return false;
-    rt.show_ui_toast("因启用炮强化/受伤减免，排行成绩无效，已拦截上传!", 180);
+    rt.show_ui_toast(ui_tr(rt.ui_lang(),
+        "因启用炮强化/受伤减免，排行成绩无效，已拦截上传!",
+        "アシスト使用のためランク送信をブロックしました!",
+        "Rank upload blocked due to Assist!"), 180);
     return true;
 #else
     (void)rt;
