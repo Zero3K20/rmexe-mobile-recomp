@@ -1,6 +1,5 @@
 #include "rom_importer.hpp"
 
-#include <cassert>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -8,6 +7,14 @@
 #include <iostream>
 #include <string>
 #include <vector>
+
+#define RMEXE_CHECK(cond)                                                               \
+    do {                                                                                \
+        if (!(cond)) {                                                                  \
+            std::cerr << "[FAIL] " << __FILE__ << ":" << __LINE__ << ": " #cond "\n";  \
+            std::exit(1);                                                               \
+        }                                                                               \
+    } while (0)
 
 namespace {
 
@@ -46,14 +53,14 @@ std::vector<uint8_t> build_zip(const std::vector<ZipInputEntry>& entries) {
         uint16_t method = 0;
         if (e.deflate) {
             z_stream zs{};
-            assert(deflateInit2(&zs, Z_DEFAULT_COMPRESSION, Z_DEFLATED, -MAX_WBITS, 8, Z_DEFAULT_STRATEGY) == Z_OK);
+            RMEXE_CHECK(deflateInit2(&zs, Z_DEFAULT_COMPRESSION, Z_DEFLATED, -MAX_WBITS, 8, Z_DEFAULT_STRATEGY) == Z_OK);
             std::vector<uint8_t> comp(deflateBound(&zs, static_cast<uLong>(e.data.size())) + 64);
             zs.next_in = const_cast<Bytef*>(e.data.data());
             zs.avail_in = static_cast<uInt>(e.data.size());
             zs.next_out = comp.data();
             zs.avail_out = static_cast<uInt>(comp.size());
             int ret = deflate(&zs, Z_FINISH);
-            assert(ret == Z_STREAM_END);
+            RMEXE_CHECK(ret == Z_STREAM_END);
             comp.resize(zs.total_out);
             deflateEnd(&zs);
             payload = std::move(comp);
@@ -146,9 +153,9 @@ std::vector<uint8_t> make_fake_sp(bool is_lon, bool is_en, bool with_doja_header
 void write_file(const std::filesystem::path& p, const std::vector<uint8_t>& data) {
     std::filesystem::create_directories(p.parent_path());
     std::ofstream f(p, std::ios::binary | std::ios::trunc);
-    assert(f.good());
+    RMEXE_CHECK(f.good());
     f.write(reinterpret_cast<const char*>(data.data()), static_cast<std::streamsize>(data.size()));
-    assert(f.good());
+    RMEXE_CHECK(f.good());
 }
 
 void run_tests() {
@@ -181,17 +188,17 @@ void run_tests() {
         write_file(zip_path, build_zip(pack));
 
         ri::ImportResult res = ri::import_rom_paths({zip_path.string()}, dest.string(), ri::RomSlot::Auto);
-        assert(res.imported_jars == 4);
-        assert(res.imported_sps == 4);
-        assert(res.errors == 0);
+        RMEXE_CHECK(res.imported_jars == 4);
+        RMEXE_CHECK(res.imported_sps == 4);
+        RMEXE_CHECK(res.errors == 0);
         for (int s = 0; s < 4; ++s) {
             const auto& m = ri::slot_meta(static_cast<ri::RomSlot>(s));
-            assert(res.slot_jar_imported[s]);
-            assert(res.slot_sp_imported[s]);
-            assert(fs::is_regular_file(dest / m.jar_rel));
-            assert(fs::is_regular_file(dest / m.sp_rel));
+            RMEXE_CHECK(res.slot_jar_imported[s]);
+            RMEXE_CHECK(res.slot_sp_imported[s]);
+            RMEXE_CHECK(fs::is_regular_file(dest / m.jar_rel));
+            RMEXE_CHECK(fs::is_regular_file(dest / m.sp_rel));
         }
-        assert(res.summary.find("4 READY!") != std::string::npos);
+        RMEXE_CHECK(res.summary.find("4 READY!") != std::string::npos);
     }
 
     // Test 2: Step-by-step JAR then SP import reports helpful next step
@@ -203,14 +210,12 @@ void run_tests() {
         write_file(sp_p, make_fake_sp(false, false, true));
 
         ri::ImportResult r1 = ri::import_rom_paths({jar_p.string()}, dest.string(), ri::RomSlot::PoN_JP);
-        assert(r1.imported_jars == 1 && r1.imported_sps == 0);
-        assert(r1.summary == "IMPORTED PON JP JAR - NOW SELECT PON.SP");
+        RMEXE_CHECK(r1.imported_jars == 1 && r1.imported_sps == 0);
+        RMEXE_CHECK(r1.summary == "IMPORTED PON JP JAR - NOW SELECT PON.SP");
 
         ri::ImportResult r2 = ri::import_rom_paths({sp_p.string()}, dest.string(), ri::RomSlot::PoN_JP);
-        assert(r2.imported_jars == 0 && r2.imported_sps == 1);
-        assert(r2.summary == "IMPORTED PON JP SP - NOW SELECT PON.JAR" ||
-               r2.summary == "IMPORTED PON JP (READY TO PLAY!)");
-        assert(r2.summary == "IMPORTED PON JP (READY TO PLAY!)");
+        RMEXE_CHECK(r2.imported_jars == 0 && r2.imported_sps == 1);
+        RMEXE_CHECK(r2.summary == "IMPORTED PON JP (READY TO PLAY!)");
     }
 
     // Test 3: JP .sp placed inside bare "PoN/sp/PoN.sp" is still classified as JP by content!
@@ -221,11 +226,11 @@ void run_tests() {
         write_file(src_dir / "PoN" / "bin" / "PoN.jar", make_fake_jar(false, false, true));
 
         ri::ImportResult r = ri::import_rom_paths({src_dir.string()}, dest.string(), ri::RomSlot::Auto);
-        assert(r.imported_jars == 1 && r.imported_sps == 1);
-        assert(r.slot_jar_imported[static_cast<int>(ri::RomSlot::PoN_JP)]);
-        assert(r.slot_sp_imported[static_cast<int>(ri::RomSlot::PoN_JP)]);
-        assert(!r.slot_jar_imported[static_cast<int>(ri::RomSlot::PoN_EN)]);
-        assert(!r.slot_sp_imported[static_cast<int>(ri::RomSlot::PoN_EN)]);
+        RMEXE_CHECK(r.imported_jars == 1 && r.imported_sps == 1);
+        RMEXE_CHECK(r.slot_jar_imported[static_cast<int>(ri::RomSlot::PoN_JP)]);
+        RMEXE_CHECK(r.slot_sp_imported[static_cast<int>(ri::RomSlot::PoN_JP)]);
+        RMEXE_CHECK(!r.slot_jar_imported[static_cast<int>(ri::RomSlot::PoN_EN)]);
+        RMEXE_CHECK(!r.slot_sp_imported[static_cast<int>(ri::RomSlot::PoN_EN)]);
     }
 
     // Test 4: Invalid/unrelated file rejected cleanly
@@ -235,8 +240,8 @@ void run_tests() {
         write_file(bad, build_zip({{"hello.txt", {'a', 'b', 'c'}, false}}));
 
         ri::ImportResult r = ri::import_rom_paths({bad.string()}, dest.string(), ri::RomSlot::Auto);
-        assert(r.imported_jars == 0 && r.imported_sps == 0);
-        assert(r.summary == "NO VALID PON/LON .JAR/.SP/.ZIP FOUND");
+        RMEXE_CHECK(r.imported_jars == 0 && r.imported_sps == 0);
+        RMEXE_CHECK(r.summary == "NO VALID PON/LON .JAR/.SP/.ZIP FOUND");
     }
 
     fs::remove_all(tmp, ec);
