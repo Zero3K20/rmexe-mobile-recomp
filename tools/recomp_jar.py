@@ -477,6 +477,8 @@ def generate_cpp(jar_path: Path, out_cpp: Path, game_namespace: str = "") -> Non
                 "// Assist / QoL hooks (implemented in assist_engine.inl)",
                 "static void assist_on_frame_tick(DojaRuntime& rt, Ref cp);",
                 "static int32_t assist_on_title_continue(DojaRuntime& rt, Ref cp);",
+                "static void assist_on_after_title_load(DojaRuntime& rt, Ref cp);",
+                "static void assist_on_save_reset(DojaRuntime& rt);",
                 "static bool assist_should_bypass_en_bas_max(DojaRuntime& rt);",
                 "static void assist_adjust_buster_damage(DojaRuntime& rt, Ref attack_obj, int32_t attack_id, int32_t owner_side);",
                 "static int32_t assist_scale_rock_damage(DojaRuntime& rt, int32_t dmg);",
@@ -533,6 +535,8 @@ def generate_cpp(jar_path: Path, out_cpp: Path, game_namespace: str = "") -> Non
         "rank_up_entry": 0,
         "rank_up_call": 0,
         "title2_continue": 0,
+        "title2_after_load": 0,
+        "save_reset": 0,
     }
     spin_wait_yield_count = 0
 
@@ -625,6 +629,7 @@ def generate_cpp(jar_path: Path, out_cpp: Path, game_namespace: str = "") -> Non
             is_battle_tip = is_pvp and (cls_name, m.name, m.descriptor) == ("app/CpCanvas", "BattleTip", "()V")
             is_ranking = is_pvp and (cls_name, m.name, m.descriptor) == ("app/CpCanvas", "Ranking", "()V")
             is_title2 = is_pvp and (cls_name, m.name, m.descriptor) == ("app/CpCanvas", "Title2", "()V")
+            is_option = is_pvp and (cls_name, m.name, m.descriptor) == ("app/CpCanvas", "Option", "()V")
             seen_exe_gfx_lock = False
             emitted_exe_join = False
             rock_flip_hook_count = 0
@@ -633,6 +638,7 @@ def generate_cpp(jar_path: Path, out_cpp: Path, game_namespace: str = "") -> Non
             prev_static_2 = None
             seen_skill_kouka_in_ene_get = False
             rank_dat54_cmp_count = 0
+            title2_continue_load_pc = -1
 
             has_exc = len(m.exceptions) > 0
             if has_exc:
@@ -839,6 +845,7 @@ def generate_cpp(jar_path: Path, out_cpp: Path, game_namespace: str = "") -> Non
                             and resolve_ref(struct.unpack_from(">H", code, pc + 11)[0])[1] == "Load"
                         ):
                             assist_hooks["title2_continue"] += 1
+                            title2_continue_load_pc = pc + 10
                             lines.append("        { int32_t tc = assist_on_title_continue(rt, loc[0].r); if (tc == 0) { sf_app_CpCanvas_key = 0; return; } }")
                     pc += 3
                 elif 0x9F <= op <= 0xA6:  # if_icmp* / if_acmp*
@@ -991,6 +998,12 @@ def generate_cpp(jar_path: Path, out_cpp: Path, game_namespace: str = "") -> Non
                                 assist_hooks["rank_up_call"] += 1
                                 lines.append("            if (stk[sp - 1].i == -999) { --sp; sf_app_CpCanvas_rank_no = 0; sf_app_CpCanvas_mes_flg = 0; sf_app_CpCanvas_yes_no_flg = 0; sf_app_CpCanvas_key = 0; return; }")
                         lines.append("        }")
+                        if is_title2 and pc == title2_continue_load_pc:
+                            assist_hooks["title2_after_load"] += 1
+                            lines.append("        assist_on_after_title_load(rt, loc[0].r);")
+                        if (is_option or is_title2) and ref == ("app/CpCanvas", "init", "(I)V"):
+                            assist_hooks["save_reset"] += 1
+                            lines.append("        assist_on_save_reset(rt);")
                     else:
                         is_static_call = op == 0xB8
                         total_args = len(m_args) + (0 if is_static_call else 1)
@@ -1133,6 +1146,8 @@ def generate_cpp(jar_path: Path, out_cpp: Path, game_namespace: str = "") -> Non
         assert assist_hooks["battle_cus_sp"] == 1, f"Assist hook battle_cus_sp mismatch: {assist_hooks}"
         assert assist_hooks["battle_end_hp"] == 4, f"Assist hook battle_end_hp mismatch: {assist_hooks}"
         assert assist_hooks["title2_continue"] == 1, f"Assist hook title2_continue mismatch: {assist_hooks}"
+        assert assist_hooks["title2_after_load"] == 1, f"Assist hook title2_after_load mismatch: {assist_hooks}"
+        assert assist_hooks["save_reset"] >= 1, f"Assist hook save_reset mismatch: {assist_hooks}"
         if "sf_app_CpCanvas_bas_max_flg" in static_fields.values():
             assert assist_hooks["attack_pow_bas_max"] == 1, f"Assist hook attack_pow_bas_max mismatch: {assist_hooks}"
         if is_pon_pvp:

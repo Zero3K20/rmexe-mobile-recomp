@@ -35,6 +35,7 @@ struct AutosaveWorldLoc {
 struct AutosaveLocalState {
     bool loc_tables_synced = false;
     bool suppress_next_settle = true;
+    int pending_title_load_slot = 0;
     AutosaveWorldLoc last_settled{};
 };
 
@@ -281,6 +282,71 @@ static bool autosave_perform_now(DojaRuntime& rt, Ref cp) {
     return rt.commit_autosave_capture(meta);
 }
 
+static void autosave_sync_scratchpad_scenario_and_quest(DojaRuntime& rt, Ref cp, int slot) {
+    if (assist_pvp_blocked(rt) || cp <= 0) return;
+    if (sf_app_CpCanvas_dat <= 0 || rt.array_length(sf_app_CpCanvas_dat) <= 48) return;
+    if (rt.iaload(sf_app_CpCanvas_dat, 48) <= 0) return;
+
+#ifdef RMEXE_IS_PON_GAME
+    constexpr int32_t kMaxSina = 8;
+    constexpr int32_t kMaxQuest = 63;
+#else
+    constexpr int32_t kMaxSina = 9;
+    constexpr int32_t kMaxQuest = 64;
+#endif
+    const int32_t target_sina = sf_app_CpCanvas_sina_no;
+    const int32_t target_quest = sf_app_CpCanvas_quest_no;
+    if (target_sina < 1 || target_sina > kMaxSina) return;
+
+    const int32_t saved_http_error = sf_app_CpCanvas_http_error;
+
+    struct SpBatchGuard {
+        DojaRuntime& rt;
+        ~SpBatchGuard() { rt.end_sp_batch_write(); }
+    };
+    {
+        rt.begin_sp_batch_write();
+        SpBatchGuard batch_guard{rt};
+
+        // Rebuild ScratchPad scenario base (ch.1) + chapter delta + active quest payload
+        // (mirrors native Option() Data Recovery without touching Manual Save at sp[300/400]).
+        (void)fn_app_CpCanvas_GetScenario___I__I(rt, cp, 1);
+        if (target_sina > 1 && sf_app_CpCanvas_http_error == 0) {
+            (void)fn_app_CpCanvas_GetScenario___I__I(rt, cp, target_sina);
+        }
+        if (target_quest >= 1 && target_quest <= kMaxQuest && sf_app_CpCanvas_http_error == 0) {
+#ifdef RMEXE_IS_PON_GAME
+            fn_app_CpCanvas_QDawn___II__V(rt, cp, 0, target_quest);
+#else
+            fn_app_CpCanvas_QDawn___I__V(rt, cp, target_quest);
+#endif
+        }
+    }
+
+    // GetScenario(N>=2) and QDawn mutate RAM progress flags (item_flg/tobi_flg/chara_flg/talk_flg).
+    // Re-load the exact chosen save slot so every saved progress flag is restored verbatim.
+    struct ReadDisarmGuard {
+        DojaRuntime& rt;
+        ~ReadDisarmGuard() { rt.disarm_oneshot_autosave_read(); }
+    } disarm_guard{rt};
+    if (slot == 2) {
+        (void)rt.arm_oneshot_autosave_read();
+    }
+#ifdef RMEXE_IS_PON_GAME
+    fn_app_CpCanvas_Load___I__V(rt, cp, 0);
+#else
+    (void)fn_app_CpCanvas_Load___I__I(rt, cp, 0);
+#endif
+    rt.disarm_oneshot_autosave_read();
+
+    // Force IventRead() to re-parse the synced e.jar event headers for scenario (0) and quest (1).
+    if (sf_app_CpCanvas_i_cnt > 0 && rt.array_length(sf_app_CpCanvas_i_cnt) >= 2) {
+        rt.iaload(sf_app_CpCanvas_i_cnt, 0) = 0;
+        rt.iaload(sf_app_CpCanvas_i_cnt, 1) = 0;
+    }
+    sf_app_CpCanvas_http_error = saved_http_error;
+}
+
 static bool autosave_execute_load_slot(DojaRuntime& rt, Ref cp, int slot) {
     if (assist_pvp_blocked(rt) || cp <= 0) return false;
     if (slot != 1 && slot != 2) return false;
@@ -336,6 +402,7 @@ static bool autosave_execute_load_slot(DojaRuntime& rt, Ref cp, int slot) {
     (void)fn_app_CpCanvas_Load___I__I(rt, cp, 0);
 #endif
     rt.disarm_oneshot_autosave_read();
+    autosave_sync_scratchpad_scenario_and_quest(rt, cp, slot);
 
     fn_app_CpCanvas_MachiSet___II__V(rt, cp, sf_app_CpCanvas_machi_no, 0);
     sf_app_CpCanvas_sort_flg = -1;
@@ -401,6 +468,7 @@ static int32_t assist_on_title_continue(DojaRuntime& rt, Ref /*cp*/) {
     autosave_sync_name_tables_if_ready(rt);
     if (assist_pvp_blocked(rt) || rt.assist_self_test() || rt.autosave_self_test() || rt.is_headless()) {
         g_autosave_state.suppress_next_settle = true;
+        g_autosave_state.pending_title_load_slot = assist_pvp_blocked(rt) ? 0 : 1;
         g_autosave_state.last_settled = {};
         return 1;
     }
@@ -409,25 +477,45 @@ static int32_t assist_on_title_continue(DojaRuntime& rt, Ref /*cp*/) {
     SaveSlotSummary manual_sum = rt.get_manual_save_summary();
     if (!auto_sum.exists) {
         g_autosave_state.suppress_next_settle = true;
+        g_autosave_state.pending_title_load_slot = 1;
         g_autosave_state.last_settled = {};
         return 1;
     }
     if (!manual_sum.exists && auto_sum.exists) {
         rt.arm_oneshot_autosave_read();
         g_autosave_state.suppress_next_settle = true;
+        g_autosave_state.pending_title_load_slot = 2;
         g_autosave_state.last_settled = {};
         return 2;
     }
     int choice = rt.run_save_slot_chooser_modal(auto_sum, manual_sum);
     if (choice == 0) {
+        g_autosave_state.pending_title_load_slot = 0;
         return 0;
     }
     if (choice == 2) {
         rt.arm_oneshot_autosave_read();
     }
     g_autosave_state.suppress_next_settle = true;
+    g_autosave_state.pending_title_load_slot = choice;
     g_autosave_state.last_settled = {};
     return choice;
+}
+
+static void assist_on_after_title_load(DojaRuntime& rt, Ref cp) {
+    int slot = g_autosave_state.pending_title_load_slot;
+    g_autosave_state.pending_title_load_slot = 0;
+    if (slot == 1 || slot == 2) {
+        autosave_sync_scratchpad_scenario_and_quest(rt, cp, slot);
+    }
+}
+
+static void assist_on_save_reset(DojaRuntime& rt) {
+    if (assist_pvp_blocked(rt)) return;
+    rt.clear_autosave();
+    g_autosave_state.suppress_next_settle = true;
+    g_autosave_state.pending_title_load_slot = 0;
+    g_autosave_state.last_settled = {};
 }
 
 static void assist_on_frame_tick(DojaRuntime& rt, Ref cp) {
@@ -1317,6 +1405,113 @@ static void autosave_run_self_test(DojaRuntime& rt, Ref cp) {
         check(!rt.reload_autosave_from_disk() && !rt.has_auto_save(),
               "corrupted .autosave payload fails CRC and is rejected cleanly");
         check(rt.has_manual_save(), "manual save remains intact after corrupted autosave reload");
+    }
+
+    // 14. Cross-chapter & active-quest ScratchPad self-healing on Save/Auto-Save load
+    {
+#ifdef RMEXE_IS_PON_GAME
+        // 14a. PoN Chapter 2 Map 38 (Mayl's PC 3) FireMan Navi Data Fragment at (12,6):
+        //      chara_flg[38][0] = 1 with m_chara[0] = (spr=24, event=15).
+        //      Simulate ScratchPad desynced to Chapter 3 (where Map 38 m_chara is empty), then load slot 2.
+        clear_transient_gates();
+        sf_app_CpCanvas_scene = 3;
+        sf_app_CpCanvas_back_menu = 3;
+        sf_app_CpCanvas_sina_no = 2;
+        sf_app_CpCanvas_quest_no = 0;
+        sf_app_CpCanvas_map_no = 38;
+        rt.iaload(rt.iaload(sf_app_CpCanvas_chara_flg, 38), 0) = 1;
+        rt.iaload(rt.iaload(sf_app_CpCanvas_chara_flg, 38), 1) = 0;
+        check(autosave_perform_now(rt, cp), "PoN Ch.2 Map 38 auto-save succeeds");
+
+        // Also store a Chapter 1 Manual Save at Map 38 with Glowing Orb (chara_flg[38][1] = 1)
+        sf_app_CpCanvas_sina_no = 1;
+        sf_app_CpCanvas_quest_no = 0;
+        sf_app_CpCanvas_map_no = 38;
+        rt.iaload(rt.iaload(sf_app_CpCanvas_chara_flg, 38), 0) = 0;
+        rt.iaload(rt.iaload(sf_app_CpCanvas_chara_flg, 38), 1) = 1;
+        native_save();
+
+        // Desync ScratchPad to Chapter 3 (Map 38 has empty m_chara[0..2])
+        (void)fn_app_CpCanvas_GetScenario___I__I(rt, cp, 3);
+        sf_app_CpCanvas_map_no = 38;
+        fn_app_CpCanvas_MapSet___II__V(rt, cp, 38, 0);
+        check(rt.iaload(rt.iaload(sf_app_CpCanvas_m_chara, 0), 3) == 0,
+              "desynced Ch.3 ScratchPad reproduces missing Ch.2 story item on Map 38");
+
+        // Load Chapter 2 Auto-Save: ScratchPad must self-heal to Ch.2 AND preserve chara_flg[38][0] == 1
+        check(autosave_execute_load_slot(rt, cp, 2), "PoN Ch.2 Auto-Save load succeeds");
+        check(sf_app_CpCanvas_sina_no == 2 && sf_app_CpCanvas_map_no == 38,
+              "PoN Ch.2 Auto-Save restores sina_no=2, map_no=38");
+        check(rt.iaload(rt.iaload(sf_app_CpCanvas_chara_flg, 38), 0) == 1,
+              "PoN Ch.2 Auto-Save preserves chara_flg[38][0]=1 (not wiped by GetScenario(2))");
+        check(rt.iaload(rt.iaload(sf_app_CpCanvas_m_chara, 0), 3) == 24 &&
+              rt.iaload(rt.iaload(sf_app_CpCanvas_m_chara, 0), 1) == 15 &&
+              (rt.iaload(sf_app_CpCanvas_m_data, 6 * 24 + 12) & 128) != 0,
+              "PoN Ch.2 Auto-Save self-heals ScratchPad so Map 38 (12,6) Navi Data Fragment spawns");
+
+        // Load Chapter 1 Manual Save while ScratchPad is on Ch.2: must restore Ch.1 Glowing Orb (spr=8, ev=31)
+        check(autosave_execute_load_slot(rt, cp, 1), "PoN Ch.1 Manual Save load succeeds");
+        check(sf_app_CpCanvas_sina_no == 1 && sf_app_CpCanvas_map_no == 38,
+              "PoN Ch.1 Manual Save restores sina_no=1, map_no=38");
+        check(rt.iaload(rt.iaload(sf_app_CpCanvas_chara_flg, 38), 1) == 1 &&
+              rt.iaload(rt.iaload(sf_app_CpCanvas_m_chara, 1), 3) == 8 &&
+              rt.iaload(rt.iaload(sf_app_CpCanvas_m_chara, 1), 1) == 31,
+              "PoN Ch.1 Manual Save self-heals ScratchPad so Map 38 (12,6) Glowing Orb spawns");
+
+        // 14b. PoN Active Quest 55 (places spr=24 at Map 38 (12,6) in m_chara[3])
+        clear_transient_gates();
+        sf_app_CpCanvas_scene = 3;
+        sf_app_CpCanvas_back_menu = 3;
+        sf_app_CpCanvas_sina_no = 2;
+        sf_app_CpCanvas_quest_no = 55;
+        sf_app_CpCanvas_map_no = 38;
+        rt.iaload(rt.iaload(sf_app_CpCanvas_chara_flg, 38), 3) = 1;
+        check(autosave_perform_now(rt, cp), "PoN Quest 55 auto-save succeeds");
+        (void)fn_app_CpCanvas_GetScenario___I__I(rt, cp, 1); // wipes m_chara[3]
+        check(autosave_execute_load_slot(rt, cp, 2), "PoN Quest 55 Auto-Save load succeeds");
+        check(sf_app_CpCanvas_quest_no == 55 &&
+              rt.iaload(rt.iaload(sf_app_CpCanvas_chara_flg, 38), 3) == 1 &&
+              rt.iaload(rt.iaload(sf_app_CpCanvas_m_chara, 3), 3) == 24,
+              "PoN Quest 55 Auto-Save restores quest ScratchPad object m_chara[3]");
+#else
+        // 14a. LoN Cross-chapter ScratchPad sync across Auto-Save (Ch.2) and Manual Save (Ch.1)
+        clear_transient_gates();
+        sf_app_CpCanvas_scene = 3;
+        sf_app_CpCanvas_back_menu = 3;
+        sf_app_CpCanvas_sina_no = 2;
+        sf_app_CpCanvas_quest_no = 1;
+        sf_app_CpCanvas_map_no = 1;
+        rt.iaload(rt.iaload(sf_app_CpCanvas_chara_flg, 1), 0) = 1;
+        check(autosave_perform_now(rt, cp), "LoN Ch.2 + Quest 1 auto-save succeeds");
+
+        sf_app_CpCanvas_sina_no = 1;
+        sf_app_CpCanvas_quest_no = 0;
+        sf_app_CpCanvas_map_no = 0;
+        rt.iaload(rt.iaload(sf_app_CpCanvas_chara_flg, 1), 0) = 0;
+        native_save();
+
+        // Desync ScratchPad to Chapter 3, then load Ch.2 + Quest 1 Auto-Save
+        (void)fn_app_CpCanvas_GetScenario___I__I(rt, cp, 3);
+        check(autosave_execute_load_slot(rt, cp, 2), "LoN Ch.2 Auto-Save load succeeds");
+        check(sf_app_CpCanvas_sina_no == 2 && sf_app_CpCanvas_quest_no == 1 &&
+              rt.iaload(rt.iaload(sf_app_CpCanvas_chara_flg, 1), 0) == 1 &&
+              rt.iaload(sf_app_CpCanvas_i_cnt, 0) == 0 && rt.iaload(sf_app_CpCanvas_i_cnt, 1) == 0,
+              "LoN Ch.2 Auto-Save self-heals ScratchPad, restores flags, and resets event caches");
+
+        // Load Ch.1 Manual Save while ScratchPad is on Ch.2
+        check(autosave_execute_load_slot(rt, cp, 1), "LoN Ch.1 Manual Save load succeeds");
+        check(sf_app_CpCanvas_sina_no == 1 && sf_app_CpCanvas_quest_no == 0 &&
+              rt.iaload(rt.iaload(sf_app_CpCanvas_chara_flg, 1), 0) == 0,
+              "LoN Ch.1 Manual Save self-heals ScratchPad cleanly");
+#endif
+    }
+
+    // 15. Save Reset clears stale Auto-Save from memory and disk
+    {
+        check(rt.has_auto_save(), "auto-save present before assist_on_save_reset");
+        assist_on_save_reset(rt);
+        check(!rt.has_auto_save() && !rt.reload_autosave_from_disk(),
+              "assist_on_save_reset removes stale .autosave from memory and disk");
     }
 
     std::remove(rt.autosave_path().c_str());

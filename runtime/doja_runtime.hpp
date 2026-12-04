@@ -319,6 +319,9 @@ public:
     void abort_autosave_capture();
     bool arm_oneshot_autosave_read();
     void disarm_oneshot_autosave_read();
+    void clear_autosave();
+    void begin_sp_batch_write();
+    void end_sp_batch_write();
     bool reload_autosave_from_disk();
     const std::string& autosave_path() const { return autosave_path_; }
     int run_save_slot_chooser_modal(const SaveSlotSummary& auto_sum, const SaveSlotSummary& manual_sum);
@@ -429,6 +432,7 @@ private:
     bool assist_self_test_ = false;
     bool autosave_self_test_ = false;
     bool suppress_av_ = false;
+    int sp_batch_depth_ = 0;
     bool keypad_override_enabled_ = false;
     int32_t keypad_override_mask_ = 0;
     int pending_tap_x_ = -1;

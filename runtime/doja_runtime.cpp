@@ -7313,6 +7313,7 @@ bool DojaRuntime::init(const std::string& jar_path, const std::string& sp_path, 
     sp_save_payload_size_ = is_lon ? (548u * 4u) : (437u * 4u);
     autosave_path_ = sav_path_ + ".autosave";
     sp_dirty_ = false;
+    sp_batch_depth_ = 0;
     manual_save_timestamp_ = file_mtime_unix_sec(sav_path_);
     reload_autosave_from_disk();
     g_ui.load_config();
@@ -7728,6 +7729,35 @@ bool DojaRuntime::arm_oneshot_autosave_read() {
 
 void DojaRuntime::disarm_oneshot_autosave_read() {
     oneshot_autosave_read_ = false;
+}
+
+void DojaRuntime::clear_autosave() {
+    has_autosave_ = false;
+    oneshot_autosave_read_ = false;
+    autosave_capture_active_ = false;
+    autosave_capture_buf_.clear();
+    autosave_payload_.clear();
+    autosave_timestamp_ = 0;
+    autosave_manual_crc_hint_ = 0;
+    autosave_manual_ts_hint_ = 0;
+    if (!autosave_path_.empty()) {
+        std::error_code ec;
+        std::filesystem::remove(autosave_path_, ec);
+        std::filesystem::remove(autosave_path_ + ".tmp", ec);
+    }
+}
+
+void DojaRuntime::begin_sp_batch_write() {
+    ++sp_batch_depth_;
+}
+
+void DojaRuntime::end_sp_batch_write() {
+    if (sp_batch_depth_ > 0) {
+        --sp_batch_depth_;
+    }
+    if (sp_batch_depth_ == 0 && sp_dirty_) {
+        save_sav_overlay();
+    }
 }
 
 bool DojaRuntime::reload_autosave_from_disk() {
@@ -9134,7 +9164,9 @@ Slot DojaRuntime::invoke_external(const char* cls, const char* name, const char*
                     if (static_cast<size_t>(sd.sp_write_offset) == sp_save_offset_) {
                         manual_save_timestamp_ = static_cast<int64_t>(std::time(nullptr));
                     }
-                    save_sav_overlay();
+                    if (sp_batch_depth_ <= 0) {
+                        save_sav_overlay();
+                    }
                 }
             }
             return Slot(0);
