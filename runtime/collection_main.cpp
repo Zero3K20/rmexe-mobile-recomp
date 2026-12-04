@@ -947,7 +947,7 @@ int main(int argc, char** argv) {
                       << "  --offline             Use built-in offline Capcom i-mode simulation\n"
                       << "  --name <nick>         Override player nickname\n"
                       << "  --font-mode <hd|pixel> Font rendering mode\n"
-                      << "  --audio-synth <sf2|fm> Audio synthesizer backend\n"
+                      << "  --audio-synth <sf2|fm> Audio backend (fm default, sf2 optional)\n"
                       << "  --asset-dir <dir>     Override asset root directory\n"
                       << "  --data-dir <dir>      Override save/config data directory\n";
             return 0;

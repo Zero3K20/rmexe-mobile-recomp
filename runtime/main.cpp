@@ -232,7 +232,7 @@ int main(int argc, char** argv) {
                       << "  --font <path>         Override font file for both pixel and HD modes\n"
                       << "  --pixel-font <path>   Override 12px pixel font file (.ttf/.ttc/.otf)\n"
                       << "  --hd-font <path>      Override HD smooth font file (.ttf/.ttc/.otf)\n"
-                      << "  --audio-synth <mode>  Audio backend: sf2 (GM wavetable, default), fm (Yamaha MA-5)\n"
+                      << "  --audio-synth <mode>  Audio backend: fm (Yamaha MA-5, default), sf2 (GM wavetable)\n"
                       << "  --soundfont <path>    Override SoundFont (.sf2) file for GM wavetable playback\n"
                       << "  --headless            Run without opening an SDL window\n"
                       << "  --fast-forward        Disable frame sleep for rapid testing\n"

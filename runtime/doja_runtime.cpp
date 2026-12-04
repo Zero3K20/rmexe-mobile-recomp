@@ -1677,10 +1677,7 @@ struct MldAudioEngine {
             }
         }
 
-        // Default to first discovered SoundFont (GM wavetable), or FM fallback if none exist
-        if (!sf2_list.empty()) {
-            active_sf2_idx = 0;
-        }
+        // Keep Yamaha MA-5 FM as the default; SoundFonts are an explicit opt-in.
         if (cli_synth_mode == 0) {
             active_sf2_idx = -1;
         } else if (cli_synth_mode == 1 && !sf2_list.empty()) {
@@ -3313,7 +3310,7 @@ struct UiInputManager {
     bool hd_font_mode = true;  // true = native window-resolution HD smooth font (default), false = 12px pixel font
     std::string hd_font_name;
     std::string pixel_font_name;
-    bool audio_use_sf2 = true; // true = GM SoundFont wavetable (default when .sf2 available), false = Yamaha MA-5 FM
+    bool audio_use_sf2 = false; // true = GM SoundFont wavetable, false = Yamaha MA-5 FM (default)
     std::string soundfont_name;
     bool has_cfg_audio_synth = false;
     bool is_fullscreen = false;
