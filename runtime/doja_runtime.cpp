@@ -1677,13 +1677,8 @@ struct MldAudioEngine {
             }
         }
 
-        // Default to first discovered SoundFont (GM wavetable), or FM fallback if none exist
-        if (!sf2_list.empty()) {
-            active_sf2_idx = 0;
-        }
-        if (cli_synth_mode == 0) {
-            active_sf2_idx = -1;
-        } else if (cli_synth_mode == 1 && !sf2_list.empty()) {
+        // Use the built-in Yamaha FM synth by default; SoundFonts are opt-in.
+        if (cli_synth_mode == 1 && !sf2_list.empty()) {
             active_sf2_idx = 0;
         }
     }
@@ -3313,7 +3308,7 @@ struct UiInputManager {
     bool hd_font_mode = true;  // true = native window-resolution HD smooth font (default), false = 12px pixel font
     std::string hd_font_name;
     std::string pixel_font_name;
-    bool audio_use_sf2 = true; // true = GM SoundFont wavetable (default when .sf2 available), false = Yamaha MA-5 FM
+    bool audio_use_sf2 = false; // true = GM SoundFont wavetable, false = built-in Yamaha MA-5 FM (default)
     std::string soundfont_name;
     bool has_cfg_audio_synth = false;
     bool is_fullscreen = false;
@@ -4683,9 +4678,9 @@ struct UiInputManager {
     void cycle_audio_synth(int dir) {
         int total = g_audio.total_synth_choices();
         if (total <= 1) {
-            show_toast(tr("未检测到 .sf2 音色库 (可放 .sf2 到 soundfonts/)",
-                          ".sf2音源なし (soundfonts/に配置可能)",
-                          "No .sf2 found (put .sf2 in soundfonts/)"), 130);
+            show_toast(tr("当前仅使用内置 Yamaha MA-5 FM 音源",
+                          "内蔵 Yamaha MA-5 FM 音源を使用中",
+                          "Using built-in Yamaha MA-5 FM synth"), 130);
             return;
         }
         g_audio.cycle_synth(dir);

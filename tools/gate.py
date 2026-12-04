@@ -93,6 +93,19 @@ def check_contracts() -> None:
         if "rt.yield_spin_wait();" not in recomp_py.read_text(encoding="utf-8"):
             errors.append("tools/recomp_jar.py: must emit rt.yield_spin_wait(); for pure spin-wait loops")
 
+    # MLD playback must not require a host-installed SoundFont by default.
+    audio_cpp = ROOT_DIR / "runtime" / "doja_runtime.cpp"
+    if audio_cpp.is_file():
+        audio_text = audio_cpp.read_text(encoding="utf-8")
+        if "int active_sf2_idx = -1;" not in audio_text or "bool audio_use_sf2 = false;" not in audio_text:
+            errors.append(
+                "runtime/doja_runtime.cpp: built-in Yamaha FM must be the default MLD synthesizer"
+            )
+        if "if (cli_synth_mode == 1 && !sf2_list.empty()) {" not in audio_text:
+            errors.append(
+                "runtime/doja_runtime.cpp: SoundFont playback must require explicit selection"
+            )
+
     # Syntax check all Python scripts in tools/
     for py_file in sorted((ROOT_DIR / "tools").glob("*.py")):
         try:
