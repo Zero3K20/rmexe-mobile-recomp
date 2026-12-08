@@ -1,9 +1,7 @@
 name: Build All Platforms (Win / macOS / Linux / Android / iOS)
 
-# Compile-time assets are fetched transiently via private secrets (RMEXE_ASSETS_URL + optional
-# RMEXE_ASSETS_PASS / RMEXE_ASSETS_TOKEN) so AOT static recompilation can run in CI.
-# Released packages NEVER bundle copyrighted .jar/.sp files unless bundle_user_roms=true
-# is explicitly requested for a personal debug build; end users supply their own .jar/.sp.
+# Desktop CI builds only targets that do not require private game assets.
+# Game launchers and mobile packages require compile-time .jar files, which are not fetched here.
 
 on:
   workflow_dispatch:
@@ -35,11 +33,8 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y build-essential cmake ninja-build libsdl2-dev zlib1g-dev python3 openssl curl
-      - name: Fetch compile-time assets (if RMEXE_ASSETS_URL secret is set)
-        env:
-          ASSETS_URL: ${{ secrets.RMEXE_ASSETS_URL }}
-          ASSETS_PASS: ${{ secrets.RMEXE_ASSETS_PASS }}
-          ASSETS_TOKEN: ${{ secrets.RMEXE_ASSETS_TOKEN }}
+      - name: Fetch compile-time assets (disabled; game targets require private assets)
+        if: false
         run: |
           if [ -n "$ASSETS_URL" ]; then
             AUTH_ARGS=()
@@ -54,26 +49,15 @@ jobs:
           fi
       - name: Run contract checks & build
         run: |
-          for jar in assets/PoN_jp/bin/PoN.jar assets/PoN/bin/PoN.jar assets/LoN_jp/bin/LoN.jar assets/LoN/bin/LoN.jar; do
-            if [ ! -f "$jar" ]; then
-              echo "::error::Missing $jar. Set the RMEXE_ASSETS_URL repository secret to an archive containing all four game JARs."
-              exit 1
-            fi
-          done
           python3 tools/gate.py --check-only
-          cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DRMEXE_BUILD_COLLECTION=ON
-          cmake --build build --parallel "$(nproc)" --target rmexe_server rmexe_collection pon_jp_recomp pon_en_recomp lon_jp_recomp lon_en_recomp test_nettai_guard test_rom_importer test_mld_backend
+          cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DRMEXE_BUILD_COLLECTION=OFF
+          cmake --build build --parallel "$(nproc)" --target rmexe_server test_nettai_guard test_rom_importer test_mld_backend
           ./build/test_nettai_guard
           ./build/test_rom_importer
-      - name: Run quick PvP self-tests (when ROMs present)
-        run: |
-          if [ -x build/pon_jp_recomp ] || [ -x build/lon_jp_recomp ]; then
-            python3 tools/gate.py --quick
-          fi
       - name: Package Linux artifact (no copyrighted .jar/.sp)
         run: |
           mkdir -p dist/rmexe-linux-x64/assets
-          cp build/rmexe_server build/rmexe_collection build/pon_jp_recomp build/pon_en_recomp build/lon_jp_recomp build/lon_en_recomp dist/rmexe-linux-x64/
+          cp build/rmexe_server dist/rmexe-linux-x64/
           cp -r assets/fonts assets/soundfonts assets/translations dist/rmexe-linux-x64/assets/ 2>/dev/null || true
           tar -czf dist/rmexe-mobile-recomp-linux-x86_64.tar.gz -C dist rmexe-linux-x64
       - uses: actions/upload-artifact@v4
@@ -96,12 +80,9 @@ jobs:
           Expand-Archive -Path third_party/sdl2.zip -DestinationPath third_party -Force
           Invoke-WebRequest -Uri "https://github.com/madler/zlib/releases/download/v1.3.1/zlib-1.3.1.tar.gz" -OutFile third_party/zlib.tar.gz
           tar -xzf third_party/zlib.tar.gz -C third_party
-      - name: Fetch compile-time assets (if RMEXE_ASSETS_URL secret is set)
+      - name: Fetch compile-time assets (disabled; game targets require private assets)
+        if: false
         shell: bash
-        env:
-          ASSETS_URL: ${{ secrets.RMEXE_ASSETS_URL }}
-          ASSETS_PASS: ${{ secrets.RMEXE_ASSETS_PASS }}
-          ASSETS_TOKEN: ${{ secrets.RMEXE_ASSETS_TOKEN }}
         run: |
           if [ -n "$ASSETS_URL" ]; then
             AUTH_ARGS=()
@@ -117,28 +98,21 @@ jobs:
       - name: Configure & Build Windows x64
         shell: pwsh
         run: |
-          $requiredJars = @("assets/PoN_jp/bin/PoN.jar", "assets/PoN/bin/PoN.jar", "assets/LoN_jp/bin/LoN.jar", "assets/LoN/bin/LoN.jar")
-          foreach ($jar in $requiredJars) {
-            if (-not (Test-Path $jar)) {
-              Write-Error "Missing $jar. Set the RMEXE_ASSETS_URL repository secret to an archive containing all four game JARs."
-              exit 1
-            }
-          }
           $sdlDir = (Resolve-Path "third_party/SDL2-${{ env.SDL2_VERSION }}").Path
           $zlibDir = (Resolve-Path "third_party/zlib-1.3.1").Path
           cmake -B build -A x64 `
-            -DRMEXE_BUILD_COLLECTION=ON `
+            -DRMEXE_BUILD_COLLECTION=OFF `
             -DSDL2_INCLUDE_DIR="$sdlDir/include" `
             -DSDL2_LIBRARY="$sdlDir/lib/x64/SDL2.lib" `
             -DZLIB_SOURCE_DIR="$zlibDir"
-          cmake --build build --config Release --parallel --target rmexe_server rmexe_collection pon_jp_recomp pon_en_recomp lon_jp_recomp lon_en_recomp test_nettai_guard test_rom_importer test_mld_backend
+          cmake --build build --config Release --parallel --target rmexe_server test_nettai_guard test_rom_importer test_mld_backend
           ./build/Release/test_nettai_guard.exe
           ./build/Release/test_rom_importer.exe
       - name: Package Windows artifact (no copyrighted .jar/.sp)
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path dist/rmexe-win64/assets | Out-Null
-          foreach ($bin in @("rmexe_server.exe", "rmexe_collection.exe", "pon_jp_recomp.exe", "pon_en_recomp.exe", "lon_jp_recomp.exe", "lon_en_recomp.exe")) {
+          foreach ($bin in @("rmexe_server.exe")) {
             Copy-Item "build/Release/$bin" dist/rmexe-win64/
           }
           Copy-Item "third_party/SDL2-${{ env.SDL2_VERSION }}/lib/x64/SDL2.dll" dist/rmexe-win64/
@@ -160,11 +134,8 @@ jobs:
       - uses: actions/checkout@v4
       - name: Install SDL2 via Homebrew
         run: brew install sdl2 cmake ninja
-      - name: Fetch compile-time assets (if RMEXE_ASSETS_URL secret is set)
-        env:
-          ASSETS_URL: ${{ secrets.RMEXE_ASSETS_URL }}
-          ASSETS_PASS: ${{ secrets.RMEXE_ASSETS_PASS }}
-          ASSETS_TOKEN: ${{ secrets.RMEXE_ASSETS_TOKEN }}
+      - name: Fetch compile-time assets (disabled; game targets require private assets)
+        if: false
         run: |
           if [ -n "$ASSETS_URL" ]; then
             AUTH_ARGS=()
@@ -179,20 +150,14 @@ jobs:
           fi
       - name: Build macOS arm64
         run: |
-          for jar in assets/PoN_jp/bin/PoN.jar assets/PoN/bin/PoN.jar assets/LoN_jp/bin/LoN.jar assets/LoN/bin/LoN.jar; do
-            if [ ! -f "$jar" ]; then
-              echo "::error::Missing $jar. Set the RMEXE_ASSETS_URL repository secret to an archive containing all four game JARs."
-              exit 1
-            fi
-          done
-          cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DRMEXE_BUILD_COLLECTION=ON
-          cmake --build build --parallel "$(sysctl -n hw.ncpu)" --target rmexe_server rmexe_collection pon_jp_recomp pon_en_recomp lon_jp_recomp lon_en_recomp test_nettai_guard test_rom_importer test_mld_backend
+          cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DRMEXE_BUILD_COLLECTION=OFF
+          cmake --build build --parallel "$(sysctl -n hw.ncpu)" --target rmexe_server test_nettai_guard test_rom_importer test_mld_backend
           ./build/test_nettai_guard
           ./build/test_rom_importer
       - name: Package macOS artifact (no copyrighted .jar/.sp)
         run: |
           mkdir -p dist/rmexe-macos-arm64/assets
-          cp build/rmexe_server build/rmexe_collection build/pon_jp_recomp build/pon_en_recomp build/lon_jp_recomp build/lon_en_recomp dist/rmexe-macos-arm64/
+          cp build/rmexe_server dist/rmexe-macos-arm64/
           cp -r assets/fonts assets/soundfonts assets/translations dist/rmexe-macos-arm64/assets/ 2>/dev/null || true
           tar -czf dist/rmexe-mobile-recomp-macos-arm64.tar.gz -C dist rmexe-macos-arm64
       - uses: actions/upload-artifact@v4
@@ -224,11 +189,8 @@ jobs:
           curl -fL --retry 3 -o /tmp/SDL2.tar.gz "https://github.com/libsdl-org/SDL/releases/download/release-${SDL2_VERSION}/SDL2-${SDL2_VERSION}.tar.gz"
           tar -xzf /tmp/SDL2.tar.gz -C third_party
           mv "third_party/SDL2-${SDL2_VERSION}" third_party/SDL2
-      - name: Fetch compile-time assets (if RMEXE_ASSETS_URL secret is set)
-        env:
-          ASSETS_URL: ${{ secrets.RMEXE_ASSETS_URL }}
-          ASSETS_PASS: ${{ secrets.RMEXE_ASSETS_PASS }}
-          ASSETS_TOKEN: ${{ secrets.RMEXE_ASSETS_TOKEN }}
+      - name: Fetch compile-time assets (disabled; game targets require private assets)
+        if: false
         run: |
           if [ -n "$ASSETS_URL" ]; then
             AUTH_ARGS=()
@@ -253,7 +215,7 @@ jobs:
             mkdir -p dist
             cp android/app/build/outputs/apk/debug/app-debug.apk dist/rmexe-collection-android-arm64.apk
           else
-            echo "SKIP: No compile-time .jar files present (set RMEXE_ASSETS_URL secret to build the APK)."
+            echo "SKIP: No compile-time game JARs are available to build the Android launcher."
           fi
       - uses: actions/upload-artifact@v4
         if: ${{ hashFiles('dist/rmexe-collection-android-arm64.apk') != '' }}
@@ -268,11 +230,8 @@ jobs:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Fetch compile-time assets (if RMEXE_ASSETS_URL secret is set)
-        env:
-          ASSETS_URL: ${{ secrets.RMEXE_ASSETS_URL }}
-          ASSETS_PASS: ${{ secrets.RMEXE_ASSETS_PASS }}
-          ASSETS_TOKEN: ${{ secrets.RMEXE_ASSETS_TOKEN }}
+      - name: Fetch compile-time assets (disabled; game targets require private assets)
+        if: false
         run: |
           if [ -n "$ASSETS_URL" ]; then
             AUTH_ARGS=()
@@ -292,7 +251,7 @@ jobs:
             chmod +x ios/build_ipa.sh
             BUNDLE_USER_ROMS="$( [ "${{ github.event.inputs.bundle_user_roms }}" = "true" ] && echo 1 || echo 0 )" ./ios/build_ipa.sh
           else
-            echo "SKIP: No compile-time .jar files present (set RMEXE_ASSETS_URL secret to build the IPA)."
+            echo "SKIP: No compile-time game JARs are available to build the iOS launcher."
           fi
       - uses: actions/upload-artifact@v4
         if: ${{ hashFiles('dist/rmexe-collection-ios-altstore.ipa') != '' }}
