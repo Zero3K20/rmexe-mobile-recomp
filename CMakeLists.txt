@@ -1,10 +1,33 @@
 cmake_minimum_required(VERSION 3.16)
 project(rmexe_mobile_recomp LANGUAGES C CXX)
 
+if(POLICY CMP0135)
+    cmake_policy(SET CMP0135 NEW)
+endif()
+if(POLICY CMP0169)
+    cmake_policy(SET CMP0169 OLD)
+endif()
+
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
+
+include(FetchContent)
+FetchContent_Declare(
+    mldplayer
+    URL https://codeload.github.com/Zero3K/MLDPlayer/tar.gz/32b854cc1a40f0b422fe729fb75dd62315a79b45
+    URL_HASH SHA256=b80ebad8bd656ea68a30814a8e1d2f860601d5a351eb069c70bf4b9b50721144
+)
+FetchContent_GetProperties(mldplayer)
+if(NOT mldplayer_POPULATED)
+    FetchContent_Populate(mldplayer)
+endif()
+add_library(mld_core STATIC
+    "${mldplayer_SOURCE_DIR}/src/mld_player.cpp"
+    "${mldplayer_SOURCE_DIR}/src/g726.cpp"
+)
+target_include_directories(mld_core PUBLIC "${mldplayer_SOURCE_DIR}/include")
 
 if(TARGET SDL2::SDL2-static AND IOS)
     set(SDL2_INCLUDE_DIRS "")
@@ -66,6 +89,7 @@ else()
 endif()
 
 target_link_libraries(doja_runtime PUBLIC
+    mld_core
     ${SDL2_LIBRARIES}
     ${RMEXE_ZLIB_LIBS}
 )
@@ -122,6 +146,13 @@ else()
     target_compile_options(test_rom_importer PRIVATE -O2 -Wall -Wextra)
 endif()
 target_link_libraries(test_rom_importer PRIVATE ${RMEXE_ZLIB_LIBS})
+
+add_executable(test_mld_backend
+    tests/test_mld_backend.cpp
+)
+target_link_libraries(test_mld_backend PRIVATE mld_core)
+enable_testing()
+add_test(NAME mld_backend COMMAND test_mld_backend)
 
 # Helper macro to register a static recompilation target if its user-supplied JAR is present
 macro(add_doja_recomp_target TARGET_NAME JAR_REL_PATH SP_REL_PATH WIN_TITLE)
