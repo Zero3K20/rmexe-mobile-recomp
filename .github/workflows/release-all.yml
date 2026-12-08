@@ -68,7 +68,7 @@ jobs:
         run: |
           mkdir -p dist/rmexe-linux-x64/assets
           cp build/rmexe_server dist/rmexe-linux-x64/
-          for bin in rmexe_collection; do
+          for bin in rmexe_collection pon_jp_recomp pon_en_recomp lon_jp_recomp lon_en_recomp; do
             [ -x "build/$bin" ] && cp "build/$bin" dist/rmexe-linux-x64/
           done
           cp -r assets/fonts assets/soundfonts assets/translations dist/rmexe-linux-x64/assets/ 2>/dev/null || true
@@ -128,7 +128,7 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path dist/rmexe-win64/assets | Out-Null
-          foreach ($bin in @("rmexe_server.exe", "rmexe_collection.exe")) {
+          foreach ($bin in @("rmexe_server.exe", "rmexe_collection.exe", "pon_jp_recomp.exe", "pon_en_recomp.exe", "lon_jp_recomp.exe", "lon_en_recomp.exe")) {
             if (Test-Path "build/Release/$bin") { Copy-Item "build/Release/$bin" dist/rmexe-win64/ }
           }
           Copy-Item "third_party/SDL2-${{ env.SDL2_VERSION }}/lib/x64/SDL2.dll" dist/rmexe-win64/
@@ -177,7 +177,7 @@ jobs:
         run: |
           mkdir -p dist/rmexe-macos-arm64/assets
           cp build/rmexe_server dist/rmexe-macos-arm64/
-          for bin in rmexe_collection; do
+          for bin in rmexe_collection pon_jp_recomp pon_en_recomp lon_jp_recomp lon_en_recomp; do
             [ -x "build/$bin" ] && cp "build/$bin" dist/rmexe-macos-arm64/
           done
           cp -r assets/fonts assets/soundfonts assets/translations dist/rmexe-macos-arm64/assets/ 2>/dev/null || true
@@ -230,7 +230,8 @@ jobs:
           fi
       - name: Build Android Collection APK (when compile-time .jar present)
         run: |
-          if [ -f assets/PoN_jp/bin/PoN.jar ] || [ -f assets/LoN_jp/bin/LoN.jar ]; then
+          if [ -f assets/PoN_jp/bin/PoN.jar ] || [ -f assets/PoN/bin/PoN.jar ] || \
+             [ -f assets/LoN_jp/bin/LoN.jar ] || [ -f assets/LoN/bin/LoN.jar ]; then
             BUNDLE_FLAG=""
             if [ "${{ github.event.inputs.bundle_user_roms }}" = "true" ]; then
               BUNDLE_FLAG="-PbundleUserRoms=true"
@@ -239,7 +240,7 @@ jobs:
             mkdir -p dist
             cp android/app/build/outputs/apk/debug/app-debug.apk dist/rmexe-collection-android-arm64.apk
           else
-            echo "SKIP: No compile-time .jar files present (set RMEXE_ASSETS_URL secret to build full APK)."
+            echo "SKIP: No compile-time .jar files present (set RMEXE_ASSETS_URL secret to build the APK)."
           fi
       - uses: actions/upload-artifact@v4
         if: ${{ hashFiles('dist/rmexe-collection-android-arm64.apk') != '' }}
@@ -273,11 +274,12 @@ jobs:
           fi
       - name: Build iOS AltStore IPA (when compile-time .jar present)
         run: |
-          if [ -f assets/PoN_jp/bin/PoN.jar ] || [ -f assets/LoN_jp/bin/LoN.jar ]; then
+          if [ -f assets/PoN_jp/bin/PoN.jar ] || [ -f assets/PoN/bin/PoN.jar ] || \
+             [ -f assets/LoN_jp/bin/LoN.jar ] || [ -f assets/LoN/bin/LoN.jar ]; then
             chmod +x ios/build_ipa.sh
             BUNDLE_USER_ROMS="$( [ "${{ github.event.inputs.bundle_user_roms }}" = "true" ] && echo 1 || echo 0 )" ./ios/build_ipa.sh
           else
-            echo "SKIP: No compile-time .jar files present (set RMEXE_ASSETS_URL secret to build full IPA)."
+            echo "SKIP: No compile-time .jar files present (set RMEXE_ASSETS_URL secret to build the IPA)."
           fi
       - uses: actions/upload-artifact@v4
         if: ${{ hashFiles('dist/rmexe-collection-ios-altstore.ipa') != '' }}
