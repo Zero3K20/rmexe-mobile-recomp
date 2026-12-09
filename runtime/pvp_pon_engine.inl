@@ -4336,6 +4336,29 @@ static int run_pvp_headless_self_test(DojaRuntime& rt, Ref cp) {
         ensure_board_orient(rt, 0);
     };
 
+    auto render_without_trap_mask = [&]() {
+        Ref mask_ref = get_trap_mask_str_ref(rt);
+        std::string mask = rt.get(mask_ref).str;
+        if (mask != "????") {
+            fail_msg("TrapMaskText", "Expected trap mask to be ????");
+        }
+        rt.get(mask_ref).str.clear();
+        render_pvp_combat_frame(rt, cp);
+        std::vector<uint32_t> baseline(rt.framebuffer(), rt.framebuffer() + 240 * 240);
+        rt.get(mask_ref).str = std::move(mask);
+        return baseline;
+    };
+    auto count_mask_pixels = [&](const std::vector<uint32_t>& baseline, int x0, int x1, int y0, int y1) {
+        int count = 0;
+        const uint32_t* fb = rt.framebuffer();
+        for (int y = y0; y <= y1; ++y) {
+            for (int x = x0; x < x1; ++x) {
+                if (fb[y * 240 + x] != baseline[y * 240 + x]) ++count;
+            }
+        }
+        return count;
+    };
+
     // ------------------------------------------------------------------------
     // Suite A: Full 213-Tip (0..212) Solo Mirror Symmetry + Clash + Render Test
     // ------------------------------------------------------------------------
@@ -6142,7 +6165,7 @@ static int run_pvp_headless_self_test(DojaRuntime& rt, Ref cp) {
                 return cnt;
             };
 
-            // Measure exact white-pixel signature of "????" when drawn centered on right half at y=80
+            // Measure the mask's bounding span when drawn centered on the right half at y=80
             int32_t qmark_w = 24;
             Ref qm_ref = get_trap_mask_str_ref(rt);
             if (sf_app_CpCanvas_f > 0) {
@@ -6167,18 +6190,21 @@ static int run_pvp_headless_self_test(DojaRuntime& rt, Ref cp) {
                 step_pvp_combat_tick(rt, cp, 0, 0); // Advance to stop_cnt == 2
                 // P1's own client (local_idx = 1): sees real chip name on left half (x in [0, 120))
                 g_pvp_eng.local_idx = 1;
+                auto own_baseline = render_without_trap_mask();
                 render_pvp_combat_frame(rt, cp);
                 int own_left_px = count_white_rect_px(0, 120, 66, 80);
+                int own_mask_px = count_mask_pixels(own_baseline, 0, 120, 66, 80);
                 // P0's client (local_idx = 0): opponent P1 used trap -> sees "????" on right half!
                 g_pvp_eng.local_idx = 0;
+                auto mask_baseline = render_without_trap_mask();
                 render_pvp_combat_frame(rt, cp);
-                int opp_right_px = count_white_rect_px(120, 240, 66, 80);
+                int opp_right_px = count_mask_pixels(mask_baseline, 120, 240, 66, 80);
                 // Verify "????" bounding span on right half is strictly inside [(120 - qmark_w)/2 + 120 .. + qmark_w]
                 int32_t mask_tx = std::clamp<int32_t>((120 - qmark_w) / 2 + 120, 0, std::max<int32_t>(0, 240 - qmark_w));
                 int outside_mask_px =
-                    count_white_rect_px(120, mask_tx, 66, 80) +
-                    count_white_rect_px(mask_tx + qmark_w + 1, 240, 66, 80);
-                if (own_left_px <= 0 || opp_right_px <= 0 || outside_mask_px != 0 || own_left_px == opp_right_px) {
+                    count_mask_pixels(mask_baseline, 120, mask_tx, 66, 80) +
+                    count_mask_pixels(mask_baseline, mask_tx + qmark_w + 1, 240, 66, 80);
+                if (own_left_px <= 0 || own_mask_px != 0 || opp_right_px <= 0 || outside_mask_px != 0) {
                     fail_msg("SuiteE-TrapMaskBanner",
                              "Expected P1 real trap name (" + std::to_string(own_left_px) +
                              " px) vs P0 masked ???? (" + std::to_string(opp_right_px) +
@@ -6195,15 +6221,17 @@ static int run_pvp_headless_self_test(DojaRuntime& rt, Ref cp) {
                     // On P0's client (local_idx = 0): P0 has no trap (left x=5..5+qmark_w empty),
                     // P1 has active trap (right x=expected_rx..expected_rx+qmark_w has white "????" at y=63..75)
                     g_pvp_eng.local_idx = 0;
+                    auto p0_baseline = render_without_trap_mask();
                     render_pvp_combat_frame(rt, cp);
-                    int p0_left_hud = count_white_rect_px(5, 5 + qmark_w, 63, 75);
-                    int p0_right_hud = count_white_rect_px(expected_rx, expected_rx + qmark_w, 63, 75);
+                    int p0_left_hud = count_mask_pixels(p0_baseline, 5, 5 + qmark_w, 63, 75);
+                    int p0_right_hud = count_mask_pixels(p0_baseline, expected_rx, expected_rx + qmark_w, 63, 75);
                     // On P1's client (local_idx = 1): P1 has active trap at top-left (x=5..5+qmark_w), right empty!
                     g_pvp_eng.local_idx = 1;
+                    auto p1_baseline = render_without_trap_mask();
                     render_pvp_combat_frame(rt, cp);
                     g_pvp_eng.local_idx = 0;
-                    int p1_left_hud = count_white_rect_px(5, 5 + qmark_w, 63, 75);
-                    int p1_right_hud = count_white_rect_px(expected_rx, expected_rx + qmark_w, 63, 75);
+                    int p1_left_hud = count_mask_pixels(p1_baseline, 5, 5 + qmark_w, 63, 75);
+                    int p1_right_hud = count_mask_pixels(p1_baseline, expected_rx, expected_rx + qmark_w, 63, 75);
                     if (p0_left_hud != 0 || p0_right_hud <= 0 ||
                         p1_left_hud != p0_right_hud || p1_right_hud != 0) {
                         fail_msg("SuiteE-ActiveTrapHud",
@@ -6236,9 +6264,10 @@ static int run_pvp_headless_self_test(DojaRuntime& rt, Ref cp) {
                                  std::to_string(saw_eff59) + ", saw39=" + std::to_string(saw_eff39) + ")");
                     }
                     // After Kawarimi triggers, both left and right "????" HUD indicators must clear
+                    auto cleared_baseline = render_without_trap_mask();
                     render_pvp_combat_frame(rt, cp);
-                    if (count_white_rect_px(5, 5 + qmark_w, 63, 75) != 0 ||
-                        count_white_rect_px(expected_rx, expected_rx + qmark_w, 63, 75) != 0) {
+                    if (count_mask_pixels(cleared_baseline, 5, 5 + qmark_w, 63, 75) != 0 ||
+                        count_mask_pixels(cleared_baseline, expected_rx, expected_rx + qmark_w, 63, 75) != 0) {
                         fail_msg("SuiteE-TrapClearedHud", "Expected ???? HUD to clear after Kawarimi triggered");
                     }
                 }
@@ -8647,14 +8676,17 @@ static int run_pvp_headless_self_test(DojaRuntime& rt, Ref cp) {
                 }
                 uint16_t h0 = compute_combat_state_hash(rt);
                 g_pvp_eng.local_idx = 0;
+                auto mask_baseline = render_without_trap_mask();
                 render_pvp_combat_frame(rt, cp);
-                int p0_right_qmark = count_white_rect_px(120, 240, 66, 80);
+                int p0_right_qmark = count_mask_pixels(mask_baseline, 120, 240, 66, 80);
                 g_pvp_eng.local_idx = 1;
+                auto own_baseline = render_without_trap_mask();
                 render_pvp_combat_frame(rt, cp);
                 int p1_left_real = count_white_rect_px(0, 120, 66, 80);
+                int p1_left_qmark = count_mask_pixels(own_baseline, 0, 120, 66, 80);
                 g_pvp_eng.local_idx = 0;
-                if (compute_combat_state_hash(rt) != h0 || p0_right_qmark <= 0 || p1_left_real <= 0 ||
-                    p0_right_qmark == p1_left_real) {
+                if (compute_combat_state_hash(rt) != h0 || p0_right_qmark <= 0 ||
+                    p1_left_real <= 0 || p1_left_qmark != 0) {
                     fail_msg("SuiteG4-CutInTrapMask",
                              "Cut-in Kawarimi banner mask or read-only render check failed: qmark=" +
                              std::to_string(p0_right_qmark) + " real=" + std::to_string(p1_left_real));
