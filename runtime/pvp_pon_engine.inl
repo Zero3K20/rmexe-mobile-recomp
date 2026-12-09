@@ -6216,9 +6216,15 @@ static int run_pvp_headless_self_test(DojaRuntime& rt, Ref cp) {
                              ") own_left{" + own_left_summary + "} opp_right{" + opp_right_summary +
                              "} stop_cnt=" + std::to_string(sf_app_CpCanvas_stop_cnt) +
                              " P1(tf=" + std::to_string(g_pvp_eng.core.tf_slots[1].tf_state) +
+                             ",owner=" + std::to_string(g_pvp_eng.core.tf_slots[1].owner) +
+                             ",flags=" + std::to_string(g_pvp_eng.core.tf_slots[1].flags) +
                              ",ann=" + std::to_string(g_pvp_eng.core.tf_slots[1].ann_cnt) +
                              ",trap_lock=" + std::to_string(g_pvp_eng.core.tf_slots[1].trap_lock) +
-                             ",wana=" + std::to_string(g_pvp_eng.core.sides[1].wana) + ")");
+                             ",wana=" + std::to_string(g_pvp_eng.core.sides[1].wana) +
+                             ") tf_turn_owner=" + std::to_string(g_pvp_eng.core.tf_turn_owner) +
+                             " tf_unwinding=" + std::to_string(g_pvp_eng.core.tf_unwinding) +
+                             " stop_ch=" + std::to_string(sf_app_CpCanvas_stop_ch) +
+                             " board_orient=" + std::to_string(g_pvp_eng.core.board_orient));
                 }
 
                 // Finish P1's Kawarimi Time-Freeze so P1.wana == 5 is active
@@ -6236,6 +6242,7 @@ static int run_pvp_headless_self_test(DojaRuntime& rt, Ref cp) {
                     int p0_right_hud = count_white_rect_px(expected_rx, expected_rx + qmark_w, 63, 75);
                     std::string p0_left_summary = white_pixel_summary(5, 5 + qmark_w, 63, 75);
                     std::string p0_right_summary = white_pixel_summary(expected_rx, expected_rx + qmark_w, 63, 75);
+                    std::string p0_hud_band_summary = white_pixel_summary(0, 240, 40, 100);
                     // On P1's client (local_idx = 1): P1 has active trap at top-left (x=5..5+qmark_w), right empty!
                     g_pvp_eng.local_idx = 1;
                     render_pvp_combat_frame(rt, cp);
@@ -6244,6 +6251,7 @@ static int run_pvp_headless_self_test(DojaRuntime& rt, Ref cp) {
                     int p1_right_hud = count_white_rect_px(expected_rx, expected_rx + qmark_w, 63, 75);
                     std::string p1_left_summary = white_pixel_summary(5, 5 + qmark_w, 63, 75);
                     std::string p1_right_summary = white_pixel_summary(expected_rx, expected_rx + qmark_w, 63, 75);
+                    std::string p1_hud_band_summary = white_pixel_summary(0, 240, 40, 100);
                     if (p0_left_hud != 0 || p0_right_hud <= 0 ||
                         p1_left_hud != p0_right_hud || p1_right_hud != 0) {
                         fail_msg("SuiteE-ActiveTrapHud",
@@ -6255,7 +6263,12 @@ static int run_pvp_headless_self_test(DojaRuntime& rt, Ref cp) {
                                  std::to_string(g_pvp_eng.core.sides[1].wana) + ",tf=" +
                                  std::to_string(g_pvp_eng.core.tf_slots[1].tf_state) + ") P0-left{" +
                                  p0_left_summary + "} P0-right{" + p0_right_summary + "} P1-left{" +
-                                 p1_left_summary + "} P1-right{" + p1_right_summary + "}");
+                                 p1_left_summary + "} P1-right{" + p1_right_summary +
+                                 "} P0-band{" + p0_hud_band_summary + "} P1-band{" +
+                                 p1_hud_band_summary + "} expected_draw(P0-local=0,P0-opp=1;P1-local=1,P1-opp=0)"
+                                 " canvas=" + std::to_string(sf_app_CpCanvas_g) +
+                                 " font=" + std::to_string(sf_app_CpCanvas_f) +
+                                 " board_orient=" + std::to_string(g_pvp_eng.core.board_orient));
                     }
 
                     // Now P0 fires Cannon to trigger P1's Kawarimi: verify effect 59 spawns and effect 39 ("!!") NEVER spawns!
@@ -8712,13 +8725,21 @@ static int run_pvp_headless_self_test(DojaRuntime& rt, Ref cp) {
                              " trap_name='" + tip_name_of(tid_antidmg) + "' stop_cnt=" +
                              std::to_string(sf_app_CpCanvas_stop_cnt) + " stop_time=" +
                              std::to_string(sf_app_CpCanvas_stop_time) + " P0(tf=" +
-                             std::to_string(g_pvp_eng.core.tf_slots[0].tf_state) + ",ann=" +
+                             std::to_string(g_pvp_eng.core.tf_slots[0].tf_state) + ",owner=" +
+                             std::to_string(g_pvp_eng.core.tf_slots[0].owner) + ",flags=" +
+                             std::to_string(g_pvp_eng.core.tf_slots[0].flags) + ",ann=" +
                              std::to_string(g_pvp_eng.core.tf_slots[0].ann_cnt) + ",lock=" +
                              std::to_string(g_pvp_eng.core.tf_slots[0].trap_lock) + ") P1(tf=" +
-                             std::to_string(g_pvp_eng.core.tf_slots[1].tf_state) + ",ann=" +
+                             std::to_string(g_pvp_eng.core.tf_slots[1].tf_state) + ",owner=" +
+                             std::to_string(g_pvp_eng.core.tf_slots[1].owner) + ",flags=" +
+                             std::to_string(g_pvp_eng.core.tf_slots[1].flags) + ",ann=" +
                              std::to_string(g_pvp_eng.core.tf_slots[1].ann_cnt) + ",lock=" +
                              std::to_string(g_pvp_eng.core.tf_slots[1].trap_lock) + ") P0-right{" +
-                             p0_right_summary + "} P1-left{" + p1_left_summary + "}");
+                             p0_right_summary + "} P1-left{" + p1_left_summary + "} tf_turn_owner=" +
+                             std::to_string(g_pvp_eng.core.tf_turn_owner) + " tf_unwinding=" +
+                             std::to_string(g_pvp_eng.core.tf_unwinding) + " stop_ch=" +
+                             std::to_string(sf_app_CpCanvas_stop_ch) + " board_orient=" +
+                             std::to_string(g_pvp_eng.core.board_orient));
                 }
 
                 // Check continuous dark backdrop (dark_steps=3) across cut-in action, 3->4 resume, and 4t unwind
