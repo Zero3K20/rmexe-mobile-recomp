@@ -150,6 +150,9 @@ target_link_libraries(test_rom_importer PRIVATE ${RMEXE_ZLIB_LIBS})
 add_executable(test_mld_backend
     tests/test_mld_backend.cpp
 )
+target_include_directories(test_mld_backend PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/runtime
+)
 target_link_libraries(test_mld_backend PRIVATE mld_core)
 enable_testing()
 add_test(NAME mld_backend COMMAND test_mld_backend)
