@@ -18,6 +18,9 @@ FetchContent_Declare(
     mldplayer
     URL https://codeload.github.com/Zero3K/MLDPlayer/tar.gz/32b854cc1a40f0b422fe729fb75dd62315a79b45
     URL_HASH SHA256=b80ebad8bd656ea68a30814a8e1d2f860601d5a351eb069c70bf4b9b50721144
+    PATCH_COMMAND ${CMAKE_COMMAND}
+        -DMLDPLAYER_SOURCE_DIR=<SOURCE_DIR>
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/patch_mldplayer.cmake"
 )
 FetchContent_GetProperties(mldplayer)
 if(NOT mldplayer_POPULATED)
