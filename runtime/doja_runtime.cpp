@@ -3946,7 +3946,7 @@ struct UiInputManager {
                                 if (ga == 0) continue;
                                 blend_pm_over(buf[dy * bw + dx], sr, sg, sb, ga);
                             } else {
-                                bool draw = gl->is_bitmap || (hd_scale >= 2 ? (ga > 0u) : (ga > 24u));
+                                bool draw = gl->is_bitmap || ga > 0u;
                                 if (!draw) continue;
                                 if (ga >= 255u) {
                                     buf[dy * bw + dx] = 0xFF000000u | (static_cast<uint32_t>(sr) << 16) |
