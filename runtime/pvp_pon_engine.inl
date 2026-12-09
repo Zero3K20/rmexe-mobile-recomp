@@ -3240,10 +3240,10 @@ static void draw_mirrored_opponent_attacks(DojaRuntime& rt, int opp_idx, int lay
 }
 
 static Ref get_trap_mask_str_ref(DojaRuntime& rt) {
-    if (g_pvp_eng.trap_mask_str > 0) {
-        return g_pvp_eng.trap_mask_str;
+    if (g_pvp_eng.trap_mask_str <= 0) {
+        g_pvp_eng.trap_mask_str = rt.alloc_string("????");
     }
-    return rt.alloc_string("????");
+    return g_pvp_eng.trap_mask_str;
 }
 
 // Returns true when `owner_idx` is currently executing a trap-setting Time-Freeze chip
@@ -4364,6 +4364,17 @@ static int run_pvp_headless_self_test(DojaRuntime& rt, Ref cp) {
         }
         return count;
     };
+
+    {
+        Ref saved_mask_ref = g_pvp_eng.trap_mask_str;
+        g_pvp_eng.trap_mask_str = 0;
+        Ref fallback_mask_ref = get_trap_mask_str_ref(rt);
+        if (fallback_mask_ref <= 0 || fallback_mask_ref != get_trap_mask_str_ref(rt) ||
+            rt.get(fallback_mask_ref).str != "????") {
+            fail_msg("TrapMaskRef", "Missing trap-mask reference was not initialized consistently");
+        }
+        g_pvp_eng.trap_mask_str = saved_mask_ref;
+    }
 
     // ------------------------------------------------------------------------
     // Suite A: Full 213-Tip (0..212) Solo Mirror Symmetry + Clash + Render Test
