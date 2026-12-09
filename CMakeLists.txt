@@ -16,11 +16,8 @@ find_package(Python3 REQUIRED COMPONENTS Interpreter)
 include(FetchContent)
 FetchContent_Declare(
     mldplayer
-    URL https://codeload.github.com/Zero3K/MLDPlayer/tar.gz/32b854cc1a40f0b422fe729fb75dd62315a79b45
-    URL_HASH SHA256=b80ebad8bd656ea68a30814a8e1d2f860601d5a351eb069c70bf4b9b50721144
-    PATCH_COMMAND ${CMAKE_COMMAND}
-        -DMLDPLAYER_SOURCE_DIR=<SOURCE_DIR>
-        -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/patch_mldplayer.cmake"
+    URL https://codeload.github.com/Zero3K/MLDPlayer/tar.gz/174936f0e0b93685c6a428e3b3951d833a2373ef
+    URL_HASH SHA256=88e0153e74f16cbfedf7e99aeb04034a5c975edf15fc3c38a0c43ebf92f20a5b
 )
 FetchContent_GetProperties(mldplayer)
 if(NOT mldplayer_POPULATED)
