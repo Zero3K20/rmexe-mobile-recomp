@@ -2,6 +2,7 @@
 #define SDL_MAIN_HANDLED
 #endif
 #include "doja_runtime.hpp"
+#include "mld_audio_playback.hpp"
 #include "net_config.hpp"
 #include "touch_controls.hpp"
 #include "../common/cp932_table.hpp"
@@ -1570,7 +1571,7 @@ struct MldSound {
 
 struct MldAudioEngine {
     static constexpr int SAMPLE_RATE = 22050;
-    static constexpr int NUM_PORTS = 4;
+    static constexpr int NUM_PORTS = mld_audio::kNumPorts;
 
     struct SoundFontEntry {
         std::string path;
@@ -3108,7 +3109,7 @@ struct MldAudioEngine {
         ps.frame_pos = 0;
         ps.volume = std::clamp(volume, 0, 100);
         ps.playing = true;
-        ps.loop = (port == 0 && snd.has_loop);
+        ps.loop = mld_audio::should_loop_on_port(port, snd.has_loop);
         ps.active_presenter = presenter_ref;
         ps.start_time_ms = now_ms;
         ps.duration_ms = snd.duration_ms;

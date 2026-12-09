@@ -1,4 +1,5 @@
 #include <mld_player.hpp>
+#include "mld_audio_playback.hpp"
 
 #include <algorithm>
 #include <cstdint>
@@ -27,7 +28,7 @@ void append_be32(std::vector<uint8_t>& out, uint32_t value) {
     out.push_back(static_cast<uint8_t>(value));
 }
 
-std::vector<uint8_t> make_mld(bool infinite_loop = true) {
+std::vector<uint8_t> make_mld(bool infinite_loop = true, bool extended_delta = false) {
     std::vector<uint8_t> info;
     append_text(info, "note");
     append_be16(info, 2);
@@ -42,10 +43,15 @@ std::vector<uint8_t> make_mld(bool infinite_loop = true) {
         0, 0xff, 0xba, 0,
         0, 0xff, 0xe1, 0,
         0, 0xff, 0xe0, 0,
-        0, 12, 48, 0xfc,
+        0, 12, 48, 0xfc
+    };
+    if (extended_delta) {
+        track.insert(track.end(), {0, 0xff, 0xdc, 1, 0, 12, 48, 0xfc});
+    }
+    track.insert(track.end(), {
         12, 0xff, 0xdd, static_cast<uint8_t>(infinite_loop ? 1 : 5),
         0, 0xff, 0xdf, 0
-    };
+    });
 
     std::vector<uint8_t> file;
     append_text(file, "melo");
@@ -68,9 +74,21 @@ std::vector<uint8_t> make_mld(bool infinite_loop = true) {
 } // namespace
 
 int main() {
+    require(mld_audio::should_loop_on_port(0, true), "BGM loop was disabled on port 0");
+    require(mld_audio::should_loop_on_port(1, true), "BGM loop was disabled on port 1");
+    require(mld_audio::should_loop_on_port(3, true), "BGM loop was disabled on port 3");
+    require(!mld_audio::should_loop_on_port(1, false), "finite audio was classified as looping");
+    require(!mld_audio::should_loop_on_port(4, true), "invalid audio port was accepted");
+
     const auto song = mld::parse(make_mld());
     require(song.notes.size() == 1, "MLD note was not parsed");
     require(song.loopsForeverFromStart, "BGM loop marker was not parsed");
+
+    const auto extended_delta_song = mld::parse(make_mld(true, true));
+    require(extended_delta_song.notes.size() == 2, "note after extended delta was not parsed");
+    require(extended_delta_song.notes[1].startSeconds > 2.6 &&
+                extended_delta_song.notes[1].startSeconds < 2.7,
+            "extended MFi delta time was not applied to subsequent notes");
 
     const auto first = mld::render(song, true);
     const auto second = mld::render(song, true);
