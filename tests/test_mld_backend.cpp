@@ -1,4 +1,5 @@
 #include <mld_player.hpp>
+#include "mld_audio_playback.hpp"
 
 #include <algorithm>
 #include <cstdint>
@@ -68,6 +69,12 @@ std::vector<uint8_t> make_mld(bool infinite_loop = true) {
 } // namespace
 
 int main() {
+    require(mld_audio::should_loop_on_port(0, true), "BGM loop was disabled on port 0");
+    require(mld_audio::should_loop_on_port(1, true), "BGM loop was disabled on port 1");
+    require(mld_audio::should_loop_on_port(3, true), "BGM loop was disabled on port 3");
+    require(!mld_audio::should_loop_on_port(1, false), "finite audio was classified as looping");
+    require(!mld_audio::should_loop_on_port(4, true), "invalid audio port was accepted");
+
     const auto song = mld::parse(make_mld());
     require(song.notes.size() == 1, "MLD note was not parsed");
     require(song.loopsForeverFromStart, "BGM loop marker was not parsed");
