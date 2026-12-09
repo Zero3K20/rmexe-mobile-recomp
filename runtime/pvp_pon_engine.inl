@@ -6201,16 +6201,6 @@ static int run_pvp_headless_self_test(DojaRuntime& rt, Ref cp) {
             queue_tips_fifo(0, {2}); // P0 Cannon (to trigger P1's Kawarimi later)
             queue_tips_fifo(1, {static_cast<int16_t>(tid_antidmg)}); // P1 Kawarimi / AntiDmg
 
-            auto count_white_rect_px = [&](int x0, int x1, int y0, int y1) -> int {
-                int cnt = 0;
-                for (int y = y0; y <= y1; ++y) {
-                    for (int x = x0; x < x1; ++x) {
-                        if (fb[y * 240 + x] == 0xFFFFFFFFu) ++cnt;
-                    }
-                }
-                return cnt;
-            };
-
             // Measure "????" width when drawn centered on right half at y=80
             int32_t qmark_w = 24;
             Ref qm_ref = get_trap_mask_str_ref(rt);
@@ -6247,8 +6237,8 @@ static int run_pvp_headless_self_test(DojaRuntime& rt, Ref cp) {
                 // Verify "????" bounding span on right half is strictly inside [(120 - qmark_w)/2 + 120 .. + qmark_w]
                 int32_t mask_tx = std::clamp<int32_t>((120 - qmark_w) / 2 + 120, 0, std::max<int32_t>(0, 240 - qmark_w));
                 int outside_mask_px =
-                    count_white_rect_px(120, mask_tx, 66, 80) +
-                    count_white_rect_px(mask_tx + qmark_w + 1, 240, 66, 80);
+                    count_bright_rect_px(120, mask_tx, 66, 80) +
+                    count_bright_rect_px(mask_tx + qmark_w + 1, 240, 66, 80);
                 if (own_left_px <= 0 || opp_right_px <= 0 || outside_mask_px != 0 || own_left_px == opp_right_px) {
                     fail_msg("SuiteE-TrapMaskBanner",
                              "Expected P1 real trap name (" + std::to_string(own_left_px) +
@@ -6350,8 +6340,8 @@ static int run_pvp_headless_self_test(DojaRuntime& rt, Ref cp) {
                     }
                     // After Kawarimi triggers, both left and right "????" HUD indicators must clear
                     render_pvp_combat_frame(rt, cp);
-                    if (count_white_rect_px(5, 5 + qmark_w, 63, 75) != 0 ||
-                        count_white_rect_px(expected_rx, expected_rx + qmark_w, 63, 75) != 0) {
+                    if (count_bright_rect_px(5, 5 + qmark_w, 63, 75) != 0 ||
+                        count_bright_rect_px(expected_rx, expected_rx + qmark_w, 63, 75) != 0) {
                         fail_msg("SuiteE-TrapClearedHud", "Expected ???? HUD to clear after Kawarimi triggered");
                     }
                 }
@@ -8740,16 +8730,6 @@ static int run_pvp_headless_self_test(DojaRuntime& rt, Ref cp) {
                        (static_cast<uint32_t>(g & 0xFF) << 8) |
                        static_cast<uint32_t>(b & 0xFF);
             };
-            auto count_white_rect_px = [&](int x0, int x1, int y0, int y1) -> int {
-                int cnt = 0;
-                for (int y = y0; y <= y1; ++y) {
-                    for (int x = x0; x < x1; ++x) {
-                        if (fb[y * 240 + x] == 0xFFFFFFFFu) ++cnt;
-                    }
-                }
-                return cnt;
-            };
-
             if (tid_antidmg > 0 && tid_antinavi > 0) {
                 reset_test_arena(500, 500, 0, 0, 1);
                 queue_tips_fifo(0, {137});
@@ -8848,7 +8828,7 @@ static int run_pvp_headless_self_test(DojaRuntime& rt, Ref cp) {
                         (g_pvp_eng.core.tf_slots[1].flags & kTfFlagStolenAntiNavi) != 0) {
                         g_pvp_eng.local_idx = 0;
                         render_pvp_combat_frame(rt, cp);
-                        int opp_stolen_px = count_white_rect_px(120, 240, 66, 80);
+                        int opp_stolen_px = count_bright_rect_px(120, 240, 66, 80);
                         if (opp_stolen_px <= 0 || opp_stolen_px == p0_right_qmark) {
                             fail_msg("SuiteG4-StolenAntiNaviUnmasked",
                                      "Expected stolen Roll banner unmasked on P0 client, got px=" +
